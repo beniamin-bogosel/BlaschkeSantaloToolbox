@@ -537,6 +537,49 @@ refinement (b) (bottom).}\label{fig:section5}
 each shape).}\label{fig:section5-shapes}
 \end{figure}
 
+\subsection{Finsler--Hadwiger diagram for triangles}\label{sec:exp-fh}
+Reference \cite{Bogosel25FH}: for a triangle with sides $a,b,c$, area $S$ and
+$Q=(a-b)^2+(b-c)^2+(c-a)^2$,
+\[
+X=\frac{Q}{(a+b+c)^2},\qquad Y=\frac{12\sqrt3\,S}{(a+b+c)^2};
+\]
+the direct and reverse Finsler--Hadwiger inequalities are $Y\le1-2X$ and
+$Y\ge1-8X$, and the diagram is exactly (Theorem 2 of \cite{Bogosel25FH})
+$\varphi_-(X)\le Y\le\varphi_+(X)$ on $[0,1/8]$, $0\le Y\le\varphi_+(X)$ on
+$[1/8,1/2]$, $\varphi_\pm(X)=\sqrt{1-6X\pm4\sqrt2X^{3/2}}$.
+
+\paragraph{Parametrization} (\texttt{bscvt/problems/triangles.py},
+\texttt{FinslerHadwiger}). With the Ravi substitution $a=y+z$, $b=z+x$,
+$c=x+y$, $x,y,z\ge0$, the map is symmetric and scale invariant, so the
+largest variable is fixed to $z=1$; and $x=u^2$, $y=v^2$, $(u,v)\in[0,1]^2$,
+removes the infinite derivative of $\sqrt{xyz}$ at the flat triangles:
+\[
+s=u^2+v^2+1,\quad X=\frac{(x-y)^2+(y-1)^2+(1-x)^2}{4s^2},\quad
+Y=\frac{3\sqrt3\,uv\sqrt s}{s^2}.
+\]
+Checks (unit tests): agreement with the definition via Heron's formula,
+images of random samples inside the exact diagram, isosceles triangles
+($u=v$) on $\varphi_+$, $(u,v)=(1,1)\mapsto(0,1)$ (equilateral),
+$(0,1)\mapsto(1/8,0)$ (flat isosceles), $(0,0)\mapsto(1/2,0)$.
+
+\paragraph{Results} (\texttt{examples/finsler\_hadwiger.py}, $M_0=20$,
+Delaunay refinement, 3 levels, 1.5\,s): $20\to37\to51\to62$ samples (the
+reference uses 63), all inside the exact diagram. Largest distance from the
+exact boundary to the nearest image: $0.099, 0.054, 0.044, 0.039$ for the
+four stages, against $0.135, 0.142, 0.138, 0.091$ for the same numbers of
+random triangles. Refinement (a) adds few samples here ($20\to23\to39$):
+with $n=2$, $DF$ is square and singular on $u=v$ (the isosceles triangles,
+whose images form the upper boundary $\varphi_+$), so most early samples are
+boundary samples.
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=\textwidth]{figures/finsler_hadwiger.jpg}
+\caption{Finsler--Hadwiger diagram: $10^6$ random triangles, 62 random
+triangles, 62 CVT samples; exact boundary (black) and the Finsler--Hadwiger
+lines (dashed). Compare with Figure~1 of \cite{Bogosel25FH}.}\label{fig:fh}
+\end{figure}
+
 \subsection{A new example with the toolbox}\label{sec:exp-cubic}
 Monic cubics $t^3+at^2+bt+c$, $(a,b,c)\in[-1,1]^3$, $F=(\text{discriminant},
 a^2-2b)$ (\texttt{examples/custom\_problem.py}, 25 lines including the
@@ -636,6 +679,8 @@ differences are amplified by the nonconvex optimization); only statistically.
 \bibitem{BBO23} B.~Bogosel, G.~Buttazzo, E.~Oudet,
 \emph{On the numerical approximation of Blaschke--Santal\'o diagrams using
 Centroidal Voronoi Tessellations}, arXiv:2302.00603, 2023.
+\bibitem{Bogosel25FH} B.~Bogosel, \emph{Optimal Finsler--Hadwiger
+inequalities}, arXiv:2508.06285, 2025.
 \bibitem{Bertsekas82} D.~P.~Bertsekas, \emph{Projected Newton methods for
 optimization problems with simple constraints}, SIAM J. Control Optim.
 20(2):221--246, 1982.

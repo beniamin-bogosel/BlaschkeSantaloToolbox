@@ -3,7 +3,7 @@ import pytest
 
 import bscvt
 from bscvt import FunctionProblem, Problem, Result, check_jacobian, estimate_box
-from bscvt.problems import ConvexShapes, TrDet
+from bscvt.problems import ConvexShapes, FinslerHadwiger, TrDet
 
 
 class SumProd(Problem):
@@ -34,7 +34,7 @@ def test_function_problem_vectorized_and_not():
     assert check_jacobian(p1) < 1e-8
 
 
-@pytest.mark.parametrize("p", [TrDet(2), TrDet(4), ConvexShapes(12)])
+@pytest.mark.parametrize("p", [TrDet(2), TrDet(4), ConvexShapes(12), FinslerHadwiger()])
 def test_example_jacobians(p):
     assert check_jacobian(p) < 1e-6
 
@@ -95,3 +95,32 @@ def test_run_normalized_reports_original_coordinates():
     assert res.box == (0.0, 1.0, 0.0, 1.0)
     assert np.allclose(res.Y_original, p.F(res.X))
     assert np.all((res.Y >= 0) & (res.Y <= 1))
+
+
+def test_finsler_hadwiger_matches_definition_and_theorem():
+    """F agrees with X = Q/p^2, Y = 12 sqrt(3) S/p^2 (Heron) and the images
+    lie in the exact diagram of Theorem 2 (arXiv:2508.06285)."""
+    p = FinslerHadwiger()
+    U = p.sample(2000, 7)
+    a, b, c = p.sides(U).T
+    per = a + b + c
+    s = per / 2
+    S = np.sqrt(np.maximum(s * (s - a) * (s - b) * (s - c), 0))
+    Q = (a - b) ** 2 + (b - c) ** 2 + (c - a) ** 2
+    Y = p.F(U)
+    assert np.allclose(Y[:, 0], Q / per ** 2, atol=1e-14)
+    assert np.allclose(Y[:, 1], 12 * np.sqrt(3) * S / per ** 2, atol=1e-9)
+    assert p.inside(Y).all()
+    assert np.allclose(p.F(np.array([[1.0, 1.0], [0.0, 1.0], [0.0, 0.0]])),
+                       [[0.0, 1.0], [0.125, 0.0], [0.5, 0.0]])   # equilateral, flat
+    # boundary curves: isosceles triangles (u = v) give phi_+
+    t = np.linspace(0.05, 1, 20)
+    Yi = p.F(np.c_[t, t])
+    assert np.allclose(Yi[:, 1], p.phi(Yi[:, 0], +1), atol=1e-10)
+
+
+def test_finsler_hadwiger_run_stays_in_exact_diagram():
+    p = FinslerHadwiger()
+    res = bscvt.run(p, M0=15, nref=1, method="delaunay", seed=0, lloyd_iters=10,
+                    alg2_iters=100, verbose=0)
+    assert p.inside(res.Y).all()

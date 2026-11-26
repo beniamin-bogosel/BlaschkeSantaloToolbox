@@ -114,7 +114,7 @@ Things to know:
 |---|---|
 | `bscvt.api` | `run` (Algorithm 3) and `Result` (plot, save/load, boundary samples) |
 | `bscvt.problem` | `Problem` base class, `FunctionProblem`, `ScaledProblem`, `check_jacobian`, `estimate_box` |
-| `bscvt.problems` | examples: `TrDet(d)` (Section 3), `ConvexShapes(n)` (Section 5) |
+| `bscvt.problems` | examples: `TrDet(d)`, `ConvexShapes(n)`, `FinslerHadwiger()` (see below) |
 | `bscvt.geometry` | area, perimeter, polar moment of polygons with vertex gradients |
 | `bscvt.voronoi` | Voronoi cells clipped to a rectangle; exact areas, centroids, CVT energy and gradient |
 | `bscvt.objective` | `CVTObjective`: H = G ∘ F and its gradient (Algorithm 2) |
@@ -142,6 +142,15 @@ Working notes documenting algorithms, experiments and results:
 
 It stops on a small projected gradient, after `maxiter` iterations, or when the
 objective no longer decreases at machine precision.
+
+## Examples
+
+| problem | diagram | parameters | reference | script |
+|---|---|---|---|---|
+| `TrDet(d)` | (tr A, det A), A ∈ Sym_d([−1,1]) | d(d+1)/2 | [1], Section 3 | `examples/section3.py`, `examples/algorithm3.py` |
+| `ConvexShapes(n)` | (100 A/P², A²/W), convex sets with two axes of symmetry | n (default 50) | [1], Section 5 | `examples/section5.py` |
+| `FinslerHadwiger()` | (Q/p², 12√3 S/p²) for triangles, Q = Σ(a−b)², p = a+b+c; exact boundary known | 2 | [2] | `examples/finsler_hadwiger.py` |
+| `Cubic` (template) | (discriminant, Σ roots²) of t³+at²+bt+c, a,b,c ∈ [−1,1] | 3 | — | `examples/custom_problem.py` |
 
 ## Reproducing Section 3 of the paper
 
@@ -174,6 +183,14 @@ them): the examples then start from the paper's initial samples, and
 `tests/test_reference.py` checks that the energies of the saved configurations
 reproduce Table 1 of the paper. Without them, the examples use seeded random
 initializations and the reference tests are skipped.
+
+## References
+
+1. B. Bogosel, G. Buttazzo, E. Oudet, *On the numerical approximation of
+   Blaschke–Santaló diagrams using Centroidal Voronoi Tessellations*, ESAIM:
+   M2AN 58(1), 393–420, 2024. [arXiv:2302.00603](https://arxiv.org/abs/2302.00603)
+2. B. Bogosel, *Optimal Finsler–Hadwiger inequalities*, 2025.
+   [arXiv:2508.06285](https://arxiv.org/abs/2508.06285)
 
 ## Tests
 
