@@ -66,3 +66,15 @@ def test_multigrid_small():
     st = multigrid(p, X0, nref=1, lloyd_iters=5, alg2_iters=50, verbose=0)
     assert len(st) == 2 and st[1]["M"] > st[0]["M"]
     assert np.all(np.abs(st[1]["X"]) <= 1)
+
+
+def test_recenter_maxnorm_beats_p10():
+    # several entries near the bounds: the p = 10 minimizer keeps max|x| ~ 1
+    p = TrDet(3)
+    X = np.array([[0.917, -0.339, 0.917, -1.0, -1.0, -1.0],
+                  [-0.051, -0.781, -0.781, -0.996, -0.996, 0.998]])
+    Xinf, minf = recenter(p, X)
+    X10, _ = recenter(p, X, p=10)
+    assert minf.all()
+    assert np.allclose(p.F(Xinf), p.F(X), atol=1e-9)
+    assert np.all(np.abs(Xinf).max(1) < np.abs(X10).max(1) - 1e-2)

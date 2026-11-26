@@ -156,10 +156,15 @@ iteration is needed.
 \end{remark}
 
 \subsection{Re-centering (4.1)}
-$\min |x-x_c|_{10}$ (scaled to the box) subject to $F(x)=F(x_0)$, $x\in X$,
-solved per sample with SLSQP; the sample is replaced only if
-$|F(x)-F(x_0)|\le10^{-10}$ and the max-norm decreased
-(\texttt{bscvt/projection.py}).
+With $z=(x-x_c)/h$ ($x_c$ centre, $h$ half-widths of $X$), solve per sample
+with SLSQP the exact max-norm problem in epigraph form
+\begin{equation}\label{eq:recenter}
+\min_{x\in X,\ t\in[0,1]}\ t\quad\text{s.t.}\quad -t\le z_j\le t\ (j=1..N),\qquad F(x)=F(x_0);
+\end{equation}
+the sample is replaced only if $|F(x)-F(x_0)|\le10^{-10}$ and $\|z\|_\infty$
+decreased (\texttt{bscvt/projection.py}). The paper (and the MATLAB code)
+minimize the smooth surrogate $\|z\|_{10}$ instead; this is still available
+(\texttt{recenter(..., p=10)}), but see \cref{sec:recenter-study}.
 
 \subsection{Refinement (Section 4.2)}
 \textbf{(a) Spheres.} For $x_0$ with $\sigma_{\min}(DF(x_0))>10^{-3}$ let
@@ -316,8 +321,9 @@ For $d=2$ the exact boundary is shown in black.}\label{fig:alg3}
 the energies. In the last refinement, (a) skips the samples with
 rank-deficient $DF$ (31, 17, 7 samples for $d=2,3,4$; e.g.\ the upper boundary
 $\det=q^2/4$ for $d=2$) and discards the candidates leaving $X$: 182/1900
-($d=2$), 310/2235 ($d=3$), 438/1840 ($d=4$). Re-centering moved 75/411,
-21/464 and 94/375 samples; \todo{why so few for $d=3$?} Refinement (b) multiplies the number of samples by about 3.7
+($d=2$), 310/2235 ($d=3$), 438/1840 ($d=4$). These runs used the
+$p=10$ re-centering, which moved only 75/411, 21/464 and 94/375 samples;
+see \cref{sec:recenter-study}. Refinement (b) multiplies the number of samples by about 3.7
 per stage instead of 5.
 \item $d=2$: all images lie in the exact diagram; the largest distance from a
 point of the exact boundary to the nearest image is $0.039$ ($M=2129$; mean
@@ -333,6 +339,67 @@ five runs in parallel on 12 cores; one evaluation of $H$ costs
 $\approx\SI{55}{ms}$ for $M\approx2000$, Qhull being the main cost. The
 re-centering (SLSQP, sequential) costs $2$--$12$\,s per stage.
 \end{itemize}
+
+
+\subsection{Re-centering: $\|z\|_{10}$ versus $\|z\|_\infty$}\label{sec:recenter-study}
+In the runs of \cref{sec:exp-alg3} the $p=10$ re-centering replaced only
+21 of the 464 samples of stage 2 for $d=3$. Analysis on that configuration
+(and the corresponding ones for $d=2,4$), classifying a sample as having a
+\emph{boundary image} if $|F(x_i)-c_i|>0.05\,|V_i|^{1/2}$:
+\begin{itemize}
+\item SLSQP converges with $|F(x)-F(x_0)|\le10^{-10}$ for all but 15 samples
+(iteration limit); the low count comes from the acceptance test: for most
+samples the $\|z\|_{10}$-minimizer does not decrease $\|z\|_\infty$ (only
+105/464 samples have an entry at a bound anyway).
+\item Of the 105 samples with an entry at a bound, 100 have a boundary image:
+their level set $F^{-1}(F(x_i))\cap X$ lies in $\partial X$ and they cannot be
+moved; the candidates of refinement (a) around them leave $X$. This is the
+bulk of the rejected candidates (271/310 for $d=3$, 417/438 for $d=4$) and is
+intrinsic to the method.
+\item The remaining losses come from samples with interior images that stay
+very close to $\partial X$ ($\max_j|z_j|\approx0.998$) after re-centering:
+when several entries are close to $\pm1$ (near the top and bottom parts of the
+$d=3$ diagram) the $\|z\|_{10}$-minimizer keeps $\|z\|_\infty$ close to $1$,
+while the max-norm problem \eqref{eq:recenter} brings these samples to
+$0.95$--$0.98$ in 5--11 SLSQP iterations.
+\item Two samples with interior images cannot be moved at all, e.g.\
+$a_{ii}=-0.347$, off-diagonal entries $(-1,-1,1)$, image $(-1.041,2.999)$:
+these lie on the curve $a\mapsto(3a,a^3-3a+2)$ of matrices with off-diagonal
+entries $\pm1$ and equal diagonal, which is part of the boundary for
+$a\in[0.25,2/3]$ (Section 4.6 of \cite{BBO23}) but continues inside the
+diagram for $a<0.25$, a ``fold'' of $F$ restricted to a face of $X$
+(cf.\ Remark 2.3(b) of \cite{BBO23}).
+\end{itemize}
+
+\begin{table}[ht]
+\centering
+\begin{tabular}{llrrcrrr}
+\toprule
+$d$ & re-centering & moved & at bound, & $\max_j|z_j|$, interior images & added & rejected & time\\
+ & & & interior image & median / 95\% & & & \\
+\midrule
+2 & none        &   0 & 3 & 0.854 / 1.000 & 1603 & 297 & --\\
+  & $p=10$      &  75 & 0 & 0.836 / 0.973 & 1718 & 182 & 0.4\,s\\
+  & $p=\infty$  & 151 & 0 & 0.832 / 0.959 & 1720 & 180 & 0.3\,s\\
+\midrule
+3 & none        &   0 & 5 & 0.835 / 0.999 & 1889 & 346 & --\\
+  & $p=10$      &  21 & 3 & 0.835 / 0.988 & 1925 & 310 & 2.6\,s\\
+  & $p=\infty$  & 337 & 2 & 0.835 / 0.981 & 1954 & 281 & 0.4\,s\\
+\midrule
+4 & none        &   0 & 3 & 0.916 / 0.997 & 1300 & 540 & --\\
+  & $p=10$      &  94 & 2 & 0.837 / 0.970 & 1402 & 438 & 0.6\,s\\
+  & $p=\infty$  & 209 & 2 & 0.831 / 0.946 & 1403 & 437 & 0.5\,s\\
+\bottomrule
+\end{tabular}
+\caption{Re-centering of the stage-2 configurations of \cref{sec:exp-alg3}
+followed by refinement (a) ($n_{add}=5$).}\label{tab:recenter}
+\end{table}
+
+\paragraph{Conclusion.} The max-norm formulation \eqref{eq:recenter} is now
+the default: it moves more samples, removes more candidate rejections and is
+faster. The remaining rejected candidates belong almost entirely to samples
+with boundary images. \todo{for those, project rejected candidates onto $X$
+instead of discarding them, to add samples along the diagram boundary.}
 
 %======================================================================
 \section{Open questions and next steps}
