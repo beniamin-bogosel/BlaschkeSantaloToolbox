@@ -56,8 +56,11 @@ def _circumcenters(T):
     d = 2.0 * (b[:, 0] * c[:, 1] - b[:, 1] * c[:, 0])
     b2 = np.sum(b * b, 1)
     c2 = np.sum(c * c, 1)
-    ux = (c[:, 1] * b2 - b[:, 1] * c2) / d
-    uy = (b[:, 0] * c2 - c[:, 0] * b2) / d
+    with np.errstate(divide="ignore", invalid="ignore"):
+        # flat triangles (only possible in the first triangulation) give
+        # infinite circumcentres, which only cause superfluous mirrors
+        ux = (c[:, 1] * b2 - b[:, 1] * c2) / d
+        uy = (b[:, 0] * c2 - c[:, 0] * b2) / d
     return A + np.c_[ux, uy]
 
 

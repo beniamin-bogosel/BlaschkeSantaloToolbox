@@ -208,11 +208,22 @@ minimize the smooth surrogate $\|z\|_{10}$ instead; this is still available
 (\texttt{recenter(..., p=10)}), but see \cref{sec:recenter-study}.
 
 \subsection{Refinement (Section 4.2)}
-\textbf{(a) Spheres.} For $x_0$ with $\sigma_{\min}(DF(x_0))>10^{-3}$ let
-$W=V_2\Sigma^{-1}U^T$ (so $DF(x_0)W=I$) and add the admissible points
-$x_0+rW\theta_j$, $\theta_j=(\cos\frac{2\pi j}{n_{add}},\sin\frac{2\pi j}{n_{add}})$,
-with $r=0.25\times$ (distance from $F(x_0)$ to its nearest image), as in the
-MATLAB code (the paper states one third of the minimal distance).
+\textbf{(a) Spheres.} For $x_0$ with
+$\sigma_{\min}(DF(x_0))>10^{-3}\,\sigma_{\max}(DF(x_0))$ (relative test, so
+that it does not depend on the scaling of $F$; an absolute threshold $10^{-3}$
+rejected 12 of 15 samples in Section 5, whose early images have small
+Jacobians) let $W=V_2\Sigma^{-1}U^T$ (so $DF(x_0)W=I$) and consider the
+candidates $z_j=x_0+rW\theta_j$,
+$\theta_j=(\cos\frac{2\pi j}{n_{add}},\sin\frac{2\pi j}{n_{add}})$, with
+$r=0.25\times$ (distance from $F(x_0)$ to its nearest image), as in the MATLAB
+code (the paper states one third of the minimal distance). Candidates in $X$
+are added. Candidates leaving $X$ were discarded in the paper; by default they
+are now \emph{projected}: \eqref{eq:proj} is solved with target
+$F(x_0)+r\theta_j$, started at the candidate clipped to $X$, and the solution
+is added if its image is within $r/2$ of the target
+(\texttt{refine\_spheres(..., outside="project")}). This matters when many
+parameters are at their bounds (Section 5: almost every sample has some
+$k_l=0$) and around samples with boundary images.
 \textbf{(b) Delaunay.} Midpoints $y_m$ of Delaunay edges of the images with
 length in $[0.5,1.5]\times$ mean length; samples realizing $y_m$ are obtained
 from \eqref{eq:proj}, started at the average of the two endpoint samples
@@ -223,6 +234,45 @@ Initialization with $M_0$ random samples, $q_1$ Lloyd iterations followed by
 Algorithm 2 ($q_2$ iterations); then $n_{ref}$ times: [re-centering +
 refinement (a)] or [refinement (b)], $q_1$ Lloyd iterations, Algorithm 2
 (\texttt{bscvt/multigrid.py}).
+
+
+%======================================================================
+\section{The toolbox}\label{sec:toolbox}
+The code is organized so that a new diagram only requires the map $F$.
+
+\paragraph{Problems} (\texttt{bscvt/problem.py}). A problem is an object with
+the number of parameters $n$, bounds $\ell,u$ (scalars or vectors), an optional
+bounding box $D$ and a vectorized map \texttt{F(X)}, $X\in\R^{M\times n}$,
+$F(X)\in\R^{M\times2}$; \texttt{F\_and\_jac(X)} returns also the Jacobians
+($M\times2\times n$) and defaults to central differences. \texttt{FunctionProblem}
+wraps plain (possibly non-vectorized) functions, \texttt{check\_jacobian}
+compares a user Jacobian with finite differences and \texttt{estimate\_box}
+returns the bounding box of the images of random samples enlarged by 25\% on
+each side.
+
+\paragraph{Running} (\texttt{bscvt/api.py}). \texttt{bscvt.run(problem, M0,
+nref, method, \dots)} performs Algorithm~3 and returns a \texttt{Result}
+(stages, plotting, \texttt{save}/\texttt{load}, \texttt{boundary\_samples}: the
+samples with $|F(x_i)-c_i|>0.05|V_i|^{1/2}$).
+
+\paragraph{Robustness.} Images leaving $D$ make $H=+\infty$ (the line search
+backtracks), Lloyd steps that would leave $D$ are not taken and refined samples
+outside $D$ are discarded, so a too small box degrades the result instead of
+stopping the run.
+
+\paragraph{Scaling of the outputs.} The CVT uses the Euclidean distance in
+the image plane, hence depends on the relative scaling of the two outputs;
+the paper multiplies $A/P^2$ by 100 in Section~5 for this reason. Option
+\texttt{normalize=True} maps $D$ affinely onto $[0,1]^2$
+(\texttt{ScaledProblem}); results and plots are reported in the original
+coordinates. Example: monic cubics $t^3+at^2+bt+c$, $(a,b,c)\in[-1,1]^3$,
+$F=(\text{discriminant},\ a^2-2b)$, whose outputs range over
+$[-44,10]\times[-2,3]$ (\texttt{examples/custom\_problem.py}).
+
+\paragraph{Polygons} (\texttt{bscvt/geometry.py}). Area, polar moment of
+inertia and perimeter of polygons with gradients with respect to the vertices;
+shape problems whose vertices depend linearly (or smoothly) on the parameters
+obtain the Jacobian by the chain rule.
 
 %======================================================================
 \section{Experiments}
@@ -303,7 +353,7 @@ $d$ & solver & paper init & best & median & worst \\
 (floating-point summation order).}\label{tab:multistart}
 \end{table}
 
-\subsection{Algorithm 3}\label{sec:exp-alg3}
+\subsection{Algorithm 3 (first version)}\label{sec:exp-alg3}
 Setting as in Section 4.3 of \cite{BBO23}: $M_0=30$ random samples,
 $n_{ref}=3$, $n_{add}=5$, $q_1=50$, $q_2=1000$. Script:
 \texttt{examples/algorithm3.py}. Paper: $30\to104\to464\to2423$ samples
@@ -382,6 +432,125 @@ re-centering (SLSQP, sequential) costs $2$--$12$\,s per stage.
 \end{itemize}
 
 
+\subsection{Algorithm 3 with the toolbox defaults}\label{sec:exp-alg3-v2}
+Same setting as \cref{sec:exp-alg3} ($M_0=30$, seed 1, $n_{ref}=3$,
+$n_{add}=5$, $q_1=50$, $q_2=1000$), with the current defaults: native Voronoi
+backend, max-norm re-centering, projection of the refinement candidates
+leaving $X$, relative rank test, faster projection solver.
+Script: \texttt{examples/algorithm3.py}.
+
+\begin{table}[ht]
+\centering
+\begin{tabular}{llrrrrr}
+\toprule
+$d$ & refinement & stage 0 & stage 1 & stage 2 & stage 3 & time\\
+\midrule
+2 & spheres  & 30 / 19.84219 & 116 / 19.28894 & 558 / 19.19259 & 3040 / 19.17479 & 103\,s\\
+  & Delaunay & 30 / 19.84219 &  97 / 19.33140 & 344 / 19.21088 & 1290 / 19.18118 &  53\,s\\
+3 & spheres  & 30 / 229.92574 & 127 / 219.07428 & 649 / 217.25018 & 3592 / 216.96963 & 140\,s\\
+  & Delaunay & 30 / 229.92574 &  97 / 220.09592 & 345 / 217.77731 & 1295 / 217.14196 &  94\,s\\
+4 & spheres  & 30 / 2786.78840 & 126 / 2382.43410 & 600 / 2325.71774 & 3167 / 2316.52894 & 199\,s\\
+  & Delaunay & 30 / 2786.78840 &  93 / 2421.73842 & 302 / 2341.31325 &  998 / 2321.98784 & 140\,s\\
+\bottomrule
+\end{tabular}
+\caption{Samples / energy after each stage and total wall time (8 runs in
+parallel on 12 cores, one thread each; a single run alone is about twice as
+fast). Earlier version (\cref{tab:alg3}): 4--9 minutes per run with fewer
+samples.}\label{tab:alg3-v2}
+\end{table}
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=\textwidth]{figures/v2_alg3_d2_spheres.jpg}\\[1ex]
+\includegraphics[width=\textwidth]{figures/v2_alg3_d3_spheres.jpg}\\[1ex]
+\includegraphics[width=\textwidth]{figures/v2_alg3_d4_spheres.jpg}
+\caption{Algorithm 3 with the toolbox defaults, $d=2,3,4$.}\label{fig:alg3-v2}
+\end{figure}
+
+\paragraph{Observations.}
+\begin{itemize}
+\item Projecting the candidates that leave $X$ adds samples around boundary
+images (156, 194, 212 in the last refinement for $d=2,3,4$), so the final
+configurations are larger than in \cref{tab:alg3} (3040, 3592, 3167 samples)
+and the boundary is better resolved: for $d=2$ the largest distance from the
+exact boundary to the nearest image is $0.033$ (median nearest-neighbour
+distance $0.044$), all images in the exact diagram.
+\item Profiling a stage at $M=2726$ ($d=3$, 50 Lloyd + 300 Algorithm-2
+iterations) showed that 26.8 of 30.3\,s were spent in the projections of the
+Lloyd steps: the batched solver iterated until all samples met a strict
+criterion, which samples whose target lies outside $F(X)$ never do. With
+per-sample stopping (relative decrease, step size, projected gradient) and
+evaluation of the active samples only, and closed-form small determinants in
+\texttt{TrDet}, the same stage takes 6.6\,s (Lloyd 4.1\,s, Algorithm 2
+2.5\,s, i.e.\ $\approx\SI{8}{ms}$ per iteration).
+\end{itemize}
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=\textwidth]{figures/v2_alg3_d3_delaunay.jpg}
+\caption{Algorithm 3 with refinement (b), $d=3$.}\label{fig:alg3-v2-delaunay}
+\end{figure}
+
+\subsection{Section 5: area, perimeter and moment of inertia}\label{sec:exp-section5}
+Problem \texttt{ConvexShapes(50)} (\texttt{bscvt/problems/convex.py}): the
+parametrization of \texttt{BSAPWalt.m}, $x=(w,k_0,\dots,k_{48})\in[0,1]^{50}$,
+quarter profile $y_N=w$, $y_j=w+\sum_l(N-\max(j,l))k_l$ on $x_j=j/N$, $N=49$;
+$A,P,W$ of the quarter polygon times 4 with exact gradients from
+\texttt{bscvt.geometry} (linear vertex map); $F=(100A/P^2,A^2/W)$,
+$D=[-1,9]\times[-1,7]$. Checks: square $[-1,1]^2$ gives $(A,P,W)=(4,8,8/3)$;
+the saved MATLAB configurations and ours have the same extreme images
+($x\in[0.014,7.955]$, $y\in[0.010,6.283]$; the disk is at
+$(100/4\pi,2\pi)\approx(7.96,6.28)$). Script: \texttt{examples/section5.py}
+($M_0=15$, $n_{ref}=3$).
+
+\begin{center}
+\begin{tabular}{lrrrrr}
+\toprule
+refinement & stage 0 & stage 1 & stage 2 & stage 3 & time\\
+\midrule
+Delaunay & 15 / 413.49731 & 41 / 402.21510 & 129 / 399.76065 & 445 / 399.08546 & 277\,s\\
+spheres  & 15 / 413.08081 & 64 / 400.27583 & 298 / 398.99840 & 1545 / 398.78645 & 582\,s\\
+MATLAB (saved) & & & & 464 / 398.91898, 516 / 398.84576 & \\
+\bottomrule
+\end{tabular}
+\end{center}
+With the paper's refinement (a) (candidates leaving $X$ discarded, absolute
+rank test) the run stalls at $15\to17\to18\to20$ samples: almost every sample
+has some $k_l=0$ (flat sides), so almost every candidate leaves $X$. With the
+projected candidates and the relative rank test it reaches 1545 samples.
+The boundary shapes (\cref{fig:section5-shapes}) are those described in
+\cite{BBO23}: rhombi on the upper-left boundary, stadium-like shapes on the
+lower boundary, polygons approaching the disk near the upper-right corner.
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=\textwidth]{figures/section5_spheres.jpg}\\[1ex]
+\includegraphics[width=\textwidth]{figures/section5_delaunay.jpg}
+\caption{Section 5 diagram: refinement (a) with projected candidates (top),
+refinement (b) (bottom).}\label{fig:section5}
+\end{figure}
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=0.9\textwidth]{figures/section5_shapes.jpg}
+\caption{Shapes of samples with boundary images (image coordinates above
+each shape).}\label{fig:section5-shapes}
+\end{figure}
+
+\subsection{A new example with the toolbox}\label{sec:exp-cubic}
+Monic cubics $t^3+at^2+bt+c$, $(a,b,c)\in[-1,1]^3$, $F=(\text{discriminant},
+a^2-2b)$ (\texttt{examples/custom\_problem.py}, 25 lines including the
+Jacobian). Without normalization the CVT spaces the images evenly in the
+Euclidean metric and the diagram, of size $\approx54\times5$, is resolved by a
+few rows of elongated cells; with \texttt{normalize=True}
+(\cref{fig:cubic}) the run takes 6\,s for 442 samples.
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=\textwidth]{figures/cubic_normalized.jpg}
+\caption{Cubic polynomials, normalized image box, 2 refinements.}\label{fig:cubic}
+\end{figure}
+
 \subsection{Re-centering: $\|z\|_{10}$ versus $\|z\|_\infty$}\label{sec:recenter-study}
 In the runs of \cref{sec:exp-alg3} the $p=10$ re-centering replaced only
 21 of the 464 samples of stage 2 for $d=3$. Analysis on that configuration
@@ -449,9 +618,18 @@ instead of discarding them, to add samples along the diagram boundary.}
 points (Remark 2.3(b) of \cite{BBO23}); they may be responsible for the many
 nearby local minima.
 \item Compare the boundary of the computed diagrams with the conjectured
-parametrizations of Section 4.6 ($d=3,4$).
-\item Section 5 (area, perimeter, moment of inertia of convex sets) and the
-three-dimensional diagram of Section 4.7.
+parametrizations of Section 4.6 ($d=3,4$); extract the diagram boundary
+(Section 4.4).
+\item Subsets of a diagram (Section 4.5): nonlinear constraints
+$|F(x_i)-y|\le r$, e.g.\ by a penalty or an augmented Lagrangian on top of
+the bound-constrained optimizer.
+\item Three-dimensional diagrams (Section 4.7): Voronoi cells clipped to a 3D
+box (the reflection argument is the same).
+\item Section 5: the evaluation of $F$ (polygon with 52 vertices, 50
+parameters) dominates for large $M$; the parameter-to-vertex map is linear and
+could be applied as a sparse/structured product.
+\item Results are not bitwise reproducible across Voronoi backends (rounding
+differences are amplified by the nonconvex optimization); only statistically.
 \end{itemize}
 
 \begin{thebibliography}{9}

@@ -62,6 +62,12 @@ def multigrid(problem, X0, nref=3, method="spheres", box=None, nadd=5,
             X, ri = refine_delaunay(problem, X, *delaunay_range)
         else:
             raise ValueError(method)
+        Y = problem.F(X)
+        keep = ((Y[:, 0] > box[0]) & (Y[:, 0] < box[1]) & (Y[:, 1] > box[2])
+                & (Y[:, 1] < box[3]) & np.all(np.isfinite(Y), axis=1))
+        if not keep.all():
+            X = X[keep]
+            ri["n_outside_box"] = int((~keep).sum())
         rinfo.update(ri, time=time.perf_counter() - t0)
         X, info = optimize(problem, X, box, lloyd_iters, alg2_iters, m)
         stages.append(dict(X=X, M=len(X), refine=rinfo, **info))

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "bscvt"
-version = "0.1.0"
+version = "0.2.0"
 description = "Blaschke-Santalo diagrams via variational Centroidal Voronoi Tessellations"
 readme = "README.md"
 license = "MIT"
@@ -28,7 +28,7 @@ dev = ["matplotlib>=3.5", "pytest>=7"]
 Paper = "https://arxiv.org/abs/2302.00603"
 
 [tool.setuptools]
-packages = ["bscvt"]
+packages = ["bscvt", "bscvt.problems"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

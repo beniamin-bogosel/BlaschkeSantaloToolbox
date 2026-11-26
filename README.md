@@ -15,7 +15,10 @@ uniformly spread over the diagram F(X). This is done by minimizing
 
 over X^M, where Vᵢ are the Voronoi cells (clipped to a bounding box) and cᵢ
 their centroids. Only NumPy and SciPy are required — no MATLAB, Knitro or
-Geogram.
+Geogram; an optional C++ backend built on Geogram speeds up large runs.
+
+The package is meant as a toolbox: a new diagram only requires the map F
+(and preferably its Jacobian) on a box of parameters.
 
 ## Installation
 
@@ -50,30 +53,77 @@ implementation to machine precision.
 ## Quick start
 
 ```python
-import numpy as np
-from bscvt import TrDet, CVTObjective, active_set_lbfgs
+import bscvt
+from bscvt.problems import TrDet, ConvexShapes
 
-p = TrDet(3)                                 # F(A) = (tr A, det A), A in Sym_3([-1,1])
-M = 200
-obj = CVTObjective(p, M)                     # bounding box defaults to the paper's
-x0 = np.random.default_rng(0).uniform(-1, 1, M * p.n)
-res = active_set_lbfgs(obj, x0, -1.0, 1.0, maxiter=1000)
-info = obj.info(res["x"])                    # images, centroids, cell areas, energy
-print(res["f"], res["message"])
+res = bscvt.run(TrDet(3), M0=30, nref=3)        # Algorithm 3: 30 -> ~2500 samples
+print(res.summary())
+res.plot()                                      # Voronoi cells, images, centroids
+res.save("tr_det_3")                            # .npz (samples) + .json (metadata)
+boundary = res.boundary_samples()               # samples with images on the boundary
 ```
+
+## Your own diagram
+
+Define the map F on a box X = [lb, ub]ⁿ, vectorized over samples:
+
+```python
+import numpy as np
+import bscvt
+
+class Cubic(bscvt.Problem):
+    n = 3                     # parameters
+    lb, ub = -1.0, 1.0        # bounds (scalars or arrays)
+    box = None                # bounding box of F(X); None = estimated
+
+    def F(self, X):           # (M, n) -> (M, 2)
+        a, b, c = X.T
+        D = 18*a*b*c - 4*a**3*c + a**2*b**2 - 4*b**3 - 27*c**2
+        return np.c_[D, a**2 - 2*b]
+
+    # optional: def F_and_jac(self, X) -> (M, 2), (M, 2, n);
+    # otherwise central finite differences are used
+
+print(bscvt.check_jacobian(Cubic()))            # if you provide F_and_jac
+res = bscvt.run(Cubic(), normalize=True)        # normalize: outputs on different scales
+```
+
+`bscvt.FunctionProblem(F, n, lb, ub, jac=None, vectorized=True)` wraps plain
+functions instead. See `examples/custom_problem.py`.
+
+Things to know:
+
+* **Bounding box.** The Voronoi cells are clipped to a box D ⊃ F(X). If not
+  given, it is estimated from random samples with a 25% margin; images leaving
+  the box are rejected during the optimization, so choose a larger box if the
+  diagram touches its border.
+* **Scaling.** The CVT uses the Euclidean distance in the image plane: if the
+  two outputs have very different ranges, use `normalize=True` (or rescale F
+  yourself, as the factor 100 in Section 5 of the paper).
+* **Refinement.** `method="spheres"` (default) adds `nadd` samples around each
+  sample using the pseudo-inverse of DF after re-centering; `method="delaunay"`
+  adds samples realizing midpoints of Delaunay edges of the images (better when
+  DF is often rank-deficient or n is large).
+* **Speed.** The cost per iteration is one evaluation of F and its Jacobian
+  for all samples plus one Voronoi diagram; build the native backend (below)
+  for large M.
 
 ## Contents
 
 | module | content |
 |---|---|
-| `bscvt.voronoi` | Voronoi diagram clipped to a rectangle (reflection trick + `scipy.spatial.Voronoi`); exact cell areas, centroids, energies and the gradient of the CVT energy |
-| `bscvt.matrices` | `TrDet(d)`: F(A) = (tr A, det A) on symmetric d×d matrices with entries in [−1,1], with Jacobian |
-| `bscvt.objective` | `CVTObjective`: H = G ∘ F and its gradient |
-| `bscvt.optim` | `active_set_lbfgs`: bound-constrained projected two-metric quasi-Newton method |
-| `bscvt.projection` | batched projection problem (2.7) (bounded Levenberg–Marquardt) and re-centering (4.1) |
+| `bscvt.api` | `run` (Algorithm 3) and `Result` (plot, save/load, boundary samples) |
+| `bscvt.problem` | `Problem` base class, `FunctionProblem`, `ScaledProblem`, `check_jacobian`, `estimate_box` |
+| `bscvt.problems` | examples: `TrDet(d)` (Section 3), `ConvexShapes(n)` (Section 5) |
+| `bscvt.geometry` | area, perimeter, polar moment of polygons with vertex gradients |
+| `bscvt.voronoi` | Voronoi cells clipped to a rectangle; exact areas, centroids, CVT energy and gradient |
+| `bscvt.objective` | `CVTObjective`: H = G ∘ F and its gradient (Algorithm 2) |
+| `bscvt.optim` | `active_set_lbfgs`: bound-constrained projected two-metric L-BFGS |
+| `bscvt.projection` | batched projection (2.7) (bounded Levenberg–Marquardt), re-centering (4.1) |
 | `bscvt.lloyd` | Algorithm 1 (Lloyd with projection) |
 | `bscvt.refine` | refinement around samples (spheres) or at Delaunay edge midpoints |
-| `bscvt.multigrid` | Algorithm 3 (multi-grid) |
+| `bscvt.multigrid` | Algorithm 3 driver |
+| `bscvt.plotting` | `plot_diagram`, `plot_stages` |
 | `bscvt.reference` | optional loader for the original MATLAB results |
 
 Working notes documenting algorithms, experiments and results:
@@ -111,9 +161,10 @@ Results at the same budget (1000 iterations) from the paper's initial samples
 The energy is nonconvex with many local minima of nearly equal value, so
 individual runs depend on the initialization (see `examples/multistart.py`).
 
-Algorithm 3 (multi-grid, 30 initial samples, 3 refinements):
+Algorithm 3 (multi-grid, 30 initial samples, 3 refinements) and Section 5:
 
     python examples/algorithm3.py --d 3 --method spheres     # or --method delaunay
+    python examples/section5.py                              # convex shapes, n = 50
 
 ### Reference data
 

@@ -78,3 +78,16 @@ def test_recenter_maxnorm_beats_p10():
     assert minf.all()
     assert np.allclose(p.F(Xinf), p.F(X), atol=1e-9)
     assert np.all(np.abs(Xinf).max(1) < np.abs(X10).max(1) - 1e-2)
+
+
+def test_refine_spheres_projects_candidates_leaving_X():
+    from bscvt.problems import ConvexShapes
+    p = ConvexShapes(12)
+    rng = np.random.default_rng(6)
+    X = rng.random((20, 12))
+    X[:, 3:7] = 0.0                       # flat sides: candidates leave X
+    Xd, infod = refine_spheres(p, X, outside="discard")
+    Xp, infop = refine_spheres(p, X, outside="project")
+    assert infop["n_added"] > infod["n_added"]
+    assert np.all((Xp >= 0) & (Xp <= 1))
+    assert infop["n_full_rank"] == 20     # relative rank test

@@ -19,10 +19,15 @@ def lloyd(problem, X0, box=None, maxiter=1000, tol=1e-4, eps=1e-3,
     hist = []
     t0 = time.perf_counter()
     Y = problem.F(X)
+    cache = {}
     for k in range(maxiter):
-        v = clipped_voronoi(Y, box)
+        v = clipped_voronoi(Y, box, cache=cache)
         Xn = project(problem, X, v["centroid"], eps=eps)
         Yn = problem.F(Xn)
+        out = ~((Yn[:, 0] > box[0]) & (Yn[:, 0] < box[1])
+                & (Yn[:, 1] > box[2]) & (Yn[:, 1] < box[3]))
+        if out.any():                       # keep samples whose image would leave D
+            Xn[out], Yn[out] = X[out], Y[out]
         move = np.sqrt(np.sum((Yn - Y) ** 2, 1)).max()
         hist.append((k, v["G"], move, time.perf_counter() - t0))
         if verbose and k % print_every == 0:

@@ -18,12 +18,21 @@ class CVTObjective:
     def unpack(self, x):
         return x.reshape(self.M, self.n)
 
+    def inside(self, Y):
+        x0, x1, y0, y1 = self.box
+        return bool(np.all(np.isfinite(Y)) and np.all(Y[:, 0] > x0)
+                    and np.all(Y[:, 0] < x1) and np.all(Y[:, 1] > y0)
+                    and np.all(Y[:, 1] < y1))
+
     def __call__(self, x):
         X = self.unpack(x)
         Y, J = self.p.F_and_jac(X)
+        self.nfev += 1
+        if not self.inside(Y):
+            # images left the bounding box: reject (the line search backtracks)
+            return np.inf, np.zeros_like(x)
         v = clipped_voronoi(Y, self.box, cache=self._vcache)
         gX = np.einsum("mkn,mk->mn", J, v["grad"])
-        self.nfev += 1
         return v["G"], gX.ravel()
 
     def energy(self, x):

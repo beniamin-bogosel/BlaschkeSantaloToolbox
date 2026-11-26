@@ -25,7 +25,16 @@ def _bounds(problem, n):
     return lb, ub
 
 
-def project(problem, X0, C, eps=1e-3, maxit=100, tol=1e-14, return_info=False):
+def project(problem, X0, C, eps=1e-3, maxit=100, gtol=1e-14, ftol=1e-12,
+            xtol=1e-13, return_info=False):
+    """Solve (2.7) for every row of X0 (start) / C (target).
+
+    Vectorized bounded Levenberg-Marquardt; only the samples that have not
+    converged are evaluated. A sample stops when its projected gradient is
+    below gtol, an accepted step decreases the objective by less than
+    ftol * f (relative) or moves it by less than xtol, or the damping
+    parameter explodes.
+    """
     X = np.array(X0, dtype=float, copy=True)
     C = np.asarray(C, dtype=float)
     M, n = X.shape
@@ -34,36 +43,42 @@ def project(problem, X0, C, eps=1e-3, maxit=100, tol=1e-14, return_info=False):
     X = np.clip(X, lb, ub)
     eps2 = eps * eps
     I = np.eye(n)
+    diag = np.arange(n)
 
-    def evaluate(X):
-        Y, J = problem.F_and_jac(X)
-        r = Y - C
-        f = 0.5 * np.sum(r * r, 1) + 0.5 * eps2 * np.sum((X - xc) ** 2, 1)
+    def evaluate(Xs, Cs):
+        Y, J = problem.F_and_jac(Xs)
+        r = Y - Cs
+        f = 0.5 * np.sum(r * r, 1) + 0.5 * eps2 * np.sum((Xs - xc) ** 2, 1)
         return r, J, f
 
-    r, J, f = evaluate(X)
+    r, J, f = evaluate(X, C)
     lam = np.full(M, 1e-3)
-    done = np.zeros(M, bool)
-    for it in range(maxit):
-        g = np.einsum("mkn,mk->mn", J, r) + eps2 * (X - xc)
-        fix = ((X <= lb) & (g > 0)) | ((X >= ub) & (g < 0))
+    act = np.arange(M)
+    nit = 0
+    while act.size and nit < maxit:
+        nit += 1
+        Xa, ra, Ja, fa, la = X[act], r[act], J[act], f[act], lam[act]
+        g = np.einsum("mkn,mk->mn", Ja, ra) + eps2 * (Xa - xc)
+        fix = ((Xa <= lb) & (g > 0)) | ((Xa >= ub) & (g < 0))
         pg = np.where(fix, 0.0, g)
-        done |= np.abs(pg).max(1) <= tol
-        if done.all():
-            break
-        H = np.einsum("mkn,mkl->mnl", J, J) + (eps2 + lam)[:, None, None] * I
-        # remove fixed variables from the system
+        conv = np.abs(pg).max(1) <= gtol
+        H = np.einsum("mkn,mkl->mnl", Ja, Ja) + (eps2 + la)[:, None, None] * I
         H = np.where(fix[:, :, None] | fix[:, None, :], 0.0, H)
-        H[:, np.arange(n), np.arange(n)] += fix
+        H[:, diag, diag] += fix
         dx = -np.linalg.solve(H, pg[..., None])[..., 0]
-        Xn = np.clip(X + dx, lb, ub)
-        rn, Jn, fn = evaluate(Xn)
-        acc = (fn < f) & ~done
-        X[acc], r[acc], J[acc], f[acc] = Xn[acc], rn[acc], Jn[acc], fn[acc]
-        lam = np.where(acc, np.maximum(lam * 0.3, 1e-12), lam * 10.0)
-        done |= lam > 1e12
+        Xn = np.clip(Xa + dx, lb, ub)
+        rn, Jn, fn = evaluate(Xn, C[act])
+        acc = (fn < fa) & ~conv
+        ia = act[acc]
+        X[ia], r[ia], J[ia], f[ia] = Xn[acc], rn[acc], Jn[acc], fn[acc]
+        lam[act] = np.where(acc, np.maximum(la * 0.3, 1e-12), la * 10.0)
+        small = acc & (((fa - fn) <= ftol * fa)
+                       | (np.abs(Xn - Xa).max(1) <= xtol))
+        stop = conv | small | (lam[act] > 1e10)
+        act = act[~stop]
     if return_info:
-        return X, dict(residual=np.sqrt(np.sum(r * r, 1)), iterations=it + 1)
+        return X, dict(residual=np.sqrt(np.sum(r * r, 1)), iterations=nit,
+                       unconverged=int(act.size))
     return X
 
 
