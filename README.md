@@ -22,6 +22,31 @@ Geogram.
     pip install -e .            # library
     pip install -e ".[dev]"     # + matplotlib and pytest
 
+### Optional native backend (Geogram)
+
+The Voronoi computation can run in C++ on top of
+[Geogram](https://github.com/BrunoLevy/geogram)'s 2D Delaunay triangulation,
+4–5× faster than the default (Qhull) path for M ≈ 2000. It needs CMake and a
+C++17 compiler:
+
+    cmake -S native -B build/native                          # downloads + builds Geogram
+    cmake -S native -B build/native -DGEOGRAM_ROOT=/path/to/geogram   # or use an existing build
+    cmake --build build/native -j
+
+Without `GEOGRAM_ROOT`, Geogram (tag `GEOGRAM_GIT_TAG`, default v1.9.10) is
+fetched from GitHub and built as a library only (a few minutes). On Linux,
+Geogram ≥ 1.9 links Intel TBB: the system TBB is used if installed
+(`sudo apt install libtbb-dev`), otherwise oneTBB is built as well. Tested
+with Geogram 1.8.1 (existing build) and 1.9.10 (fetched). The library keeps
+an rpath to the Geogram build directory, so do not delete `build/` after
+building.
+
+The library is copied into `bscvt/` and used automatically
+(`bscvt._native.status()` tells whether it was found; set
+`BSCVT_DISABLE_NATIVE=1` to force the pure-Python path, or
+`clipped_voronoi(..., backend="qhull")`). Results agree with the Python
+implementation to machine precision.
+
 ## Quick start
 
 ```python

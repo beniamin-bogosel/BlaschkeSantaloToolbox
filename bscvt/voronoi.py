@@ -15,6 +15,10 @@ clipped_voronoi does this with two Delaunay triangulations (Qhull):
 clipped_voronoi_reference mirrors every point across every side and uses
 scipy.spatial.Voronoi (simpler, ~10x slower; kept for testing).
 
+If the optional native library (native/bscvt_native.cpp, built against
+Geogram) is available, the same algorithm runs in C++ with Geogram's 2D
+Delaunay triangulation (see bscvt._native); otherwise Qhull is used.
+
 For each cell V_i we return
     area_i     = |V_i|
     centroid_i = (1/|V_i|) int_{V_i} x dx
@@ -23,6 +27,8 @@ and the CVT energy  G = sum_i energy_i  with gradient  dG/dy_i = 2|V_i|(y_i - c_
 """
 import numpy as np
 from scipy.spatial import Delaunay, QhullError, Voronoi
+
+from . import _native
 
 
 def _reflect(U, idx_by_side, box):
@@ -110,22 +116,71 @@ def _finish(Y, U, first, area, S, e, V, start, lens, return_cells):
     return out
 
 
+def _check_inside(Y, box):
+    x0, x1, y0, y1 = box
+    if not (np.all(Y[:, 0] > x0) and np.all(Y[:, 0] < x1)
+            and np.all(Y[:, 1] > y0) and np.all(Y[:, 1] < y1)):
+        raise ValueError("all points must lie strictly inside the box "
+                         f"{box}; enlarge the bounding box")
+
+
 def _unique(Y):
-    U, first = np.unique(Y, axis=0, return_index=True)
-    return U, first
+    """Distinct rows of Y (lexicographically sorted) and their first index."""
+    order = np.lexsort((Y[:, 1], Y[:, 0]))
+    Ys = Y[order]
+    keep = np.ones(len(Y), bool)
+    keep[1:] = np.any(Ys[1:] != Ys[:-1], axis=1)
+    # first occurrence: stable lexsort keeps original order among equal rows
+    return Ys[keep], order[keep]
 
 
-def clipped_voronoi(Y, box, return_cells=False):
+def clipped_voronoi(Y, box, return_cells=False, backend="auto", cache=None):
     """Y: (M,2) points strictly inside box=(x0,x1,y0,y1).
 
     Returns dict with area (M,), centroid (M,2), energy (M,), G, grad (M,2).
     Duplicate points: the first copy receives the cell, the others get an
     empty cell (this is the continuous limit of the energy).
+
+    backend: "auto" (native Geogram backend if built, else Qhull), "native"
+    (error if unavailable) or "qhull". return_cells always uses Qhull.
+    cache: optional dict kept by the caller between calls with slowly moving
+    points (native backend only): stores the mirror flags of the previous call
+    so that the first triangulation can usually be skipped; a full
+    recomputation is done every cache["refresh"] (default 50) calls.
     """
     Y = np.asarray(Y, dtype=float)
     box = tuple(float(b) for b in box)
-    x0, x1, y0, y1 = box
+    _check_inside(Y, box)
     U, first = _unique(Y)
+    if backend not in ("auto", "native", "qhull"):
+        raise ValueError(backend)
+    if backend != "qhull" and not return_cells:
+        if cache is not None:
+            M = len(Y)
+            fl = cache.get("flags")
+            ncall = cache.get("calls", 0)
+            cache["calls"] = ncall + 1
+            fresh = (fl is None or len(fl) != M
+                     or ncall % cache.get("refresh", 50) == 0)
+            flags = (np.zeros(len(U), np.uint8) if fresh
+                     else np.ascontiguousarray(fl[first]))
+            res = _native.clipped_voronoi_raw(U, box, flags, use_flags=not fresh)
+            if res is not None:
+                newfl = np.full(M, 15, np.uint8)   # duplicates: never used
+                newfl[first] = flags
+                cache["flags"] = newfl
+        else:
+            res = _native.clipped_voronoi_raw(U, box)
+        if res is not None:
+            area, S, e = res
+            return _finish(Y, U, first, area, S, e, None, None, None, False)
+        if backend == "native":
+            raise RuntimeError(f"native backend failed ({_native.status()})")
+    return _clipped_voronoi_qhull(Y, U, first, box, return_cells)
+
+
+def _clipped_voronoi_qhull(Y, U, first, box, return_cells):
+    x0, x1, y0, y1 = box
     Mu = len(U)
     allidx = np.arange(Mu)
 

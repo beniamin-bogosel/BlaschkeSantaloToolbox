@@ -22,3 +22,9 @@ venv/
 
 # LaTeX build output
 docs/build/
+
+# Native backend build output
+build/
+bscvt/*.so
+bscvt/*.dylib
+bscvt/*.dll

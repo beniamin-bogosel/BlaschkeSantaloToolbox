@@ -13,6 +13,7 @@ class CVTObjective:
         self.n = problem.n
         self.box = box if box is not None else problem.box
         self.nfev = 0
+        self._vcache = {}     # mirror flags between calls (native backend)
 
     def unpack(self, x):
         return x.reshape(self.M, self.n)
@@ -20,7 +21,7 @@ class CVTObjective:
     def __call__(self, x):
         X = self.unpack(x)
         Y, J = self.p.F_and_jac(X)
-        v = clipped_voronoi(Y, self.box)
+        v = clipped_voronoi(Y, self.box, cache=self._vcache)
         gX = np.einsum("mkn,mk->mn", J, v["grad"])
         self.nfev += 1
         return v["G"], gX.ravel()

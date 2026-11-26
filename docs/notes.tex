@@ -99,10 +99,51 @@ all points and uses \texttt{scipy.spatial.Voronoi} agrees to machine precision
 code reproduce Table~1 of \cite{BBO23} to all printed digits
 (\cref{tab:section3}).
 
-\paragraph{Cost.} Two Delaunay triangulations of about $M$ points; e.g.
-\SI{7}{ms} for $M=200$ and \SI{53}{ms} for $M=2123$ versus \SI{18}{ms} and
-\SI{151}{ms} for the reference implementation. Qhull dominates.
-\todo{a faster triangulation library would reduce this further.}
+\paragraph{Cost.} Two Delaunay triangulations of about $M$ points. Qhull
+dominates: single-threaded, \SI{2.6}{ms} for $M=200$ and \SI{21}{ms} for
+$M=2129$ (the reference implementation is 3--4 times slower).
+
+\paragraph{Native backend (Geogram).} \texttt{native/bscvt\_native.cpp}
+implements the same algorithm in C++ on top of the 2D Delaunay triangulation
+of Geogram (\texttt{BDEL2d}), and is loaded with \texttt{ctypes}
+(\texttt{bscvt/\_native.py}); without it the Qhull path is used. Details:
+\begin{itemize}
+\item Geogram keeps flat triangles along exactly collinear parts of the convex
+hull (e.g.\ images of matrices with entries $\pm1$ on the line
+$\det=|q|-2$); they are detected with the exact predicate
+\texttt{PCK::orient\_2d} and ignored in step 1.
+\item The cell of $y_i$ is obtained by walking around $y_i$ through the
+triangle adjacency (no angle sort); its orientation is fixed by the sign of
+the area.
+\item \emph{Mirror cache.} Between two evaluations of $H$ (consecutive
+iterates or line-search trials) the images move little, so the mirror flags of
+the previous call are reused and step 1 is skipped. Validity is checked during
+the walk: if a cell of $y_i$ has a vertex beyond a side across which $y_i$ is
+not mirrored, or is unbounded, the flag is added and step 2 is repeated
+(superfluous mirrors are harmless). A full recomputation is done every 50
+calls to drop stale mirrors.
+\item Points must lie strictly inside $D$ (a point on a side coincides with
+its mirror image); this is now checked.
+\end{itemize}
+\begin{center}
+\begin{tabular}{lrrrr}
+\toprule
+configuration & $M$ & Qhull & native & native + cache\\
+\midrule
+$d=2$, Algorithm 3, stage 3 & 2129 & \SI{20.8}{ms} & \SI{5.9}{ms} & \SI{4.2}{ms}\\
+$d=3$, Algorithm 3, stage 3 & 2389 & \SI{22.5}{ms} & \SI{6.5}{ms} & \SI{4.8}{ms}\\
+$d=4$, Algorithm 3, stage 3 & 1777 & \SI{17.8}{ms} & \SI{5.8}{ms} & \SI{4.6}{ms}\\
+uniform in a rectangle & 20000 & \SI{187}{ms} & \SI{44}{ms} & --\\
+\bottomrule
+\end{tabular}
+\end{center}
+Validation: the native results agree with the reference implementation to
+relative accuracy $10^{-13}$ on the configurations of all Algorithm~3 stages,
+the paper's configurations and degenerate inputs (cocircular, collinear,
+duplicate points, $M\le3$), and along optimization runs with the cache (every
+evaluation compared with Qhull). Calling Geogram's \texttt{compute\_RVD}
+executable through files, as the MATLAB code did, costs $\approx\SI{0.6}{s}$
+per evaluation for $M=2129$.
 
 %======================================================================
 \section{Algorithms}
