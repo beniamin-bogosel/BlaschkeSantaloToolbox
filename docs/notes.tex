@@ -580,6 +580,43 @@ triangles, 62 CVT samples; exact boundary (black) and the Finsler--Hadwiger
 lines (dashed). Compare with Figure~1 of \cite{Bogosel25FH}.}\label{fig:fh}
 \end{figure}
 
+\subsection{Boundary extraction (Section 4.4)}\label{sec:exp-boundary}
+\texttt{bscvt/boundary.py}, \texttt{Result.boundary()}. The Delaunay
+triangulation of the images covers their convex hull; inside the diagram its
+triangles are nearly equilateral (circumradius $\approx h/\sqrt3$ for spacing
+$h$). Starting from the hull, triangles with circumradius
+$>\alpha\,h_{loc}$ are peeled off as long as they touch the current boundary,
+$h_{loc}$ being the largest nearest-neighbour distance at the vertices of the
+triangle (CVT samples are denser along the boundary, so the mean
+under-estimates the spacing there and $\alpha\le1$ peels into the diagram);
+the boundary edges of the remaining triangles are chained into loops. With
+$\alpha=1.5$ every test case gives one loop and a Hausdorff distance to the
+reference curve below one sample spacing:
+\begin{center}
+\begin{tabular}{lrrrr}
+\toprule
+diagram & $M$ & reference & Hausdorff & mean distance\\
+\midrule
+$(\tr,\det)$, $d=2$ & 3040 & exact & 0.0101 (0.23\,$h$) & 0.0009\\
+$(\tr,\det)$, $d=3$ & 3592 & conjectured (Sec.~4.6 of \cite{BBO23}) & 0.0456 (0.50\,$h$) & 0.0007\\
+Finsler--Hadwiger & 62 & exact \cite{Bogosel25FH} & 0.0551 (0.94\,$h$) & 0.0007\\
+\bottomrule
+\end{tabular}
+\end{center}
+The $d=3$ comparison is independent numerical support for the conjectured
+boundary parametrization of \cite[Section~4.6]{BBO23} (top part, the bottom
+part by the symmetry $A\mapsto-A$), including the corner near $(2,0.3)$. For
+the Finsler--Hadwiger diagram the largest gap is at the cusp $(0,1)$ where
+$\varphi_-$ and $\varphi_+$ are tangent and the diagram is thinner than the
+sample spacing. Tests also cover a disk and a crescent (concave parts are not
+convexified). Script: \texttt{examples/boundary.py}.
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=\textwidth]{figures/boundary_comparison.jpg}
+\caption{Extracted boundaries (red) and reference curves (dashed).}\label{fig:boundary}
+\end{figure}
+
 \subsection{A new example with the toolbox}\label{sec:exp-cubic}
 Monic cubics $t^3+at^2+bt+c$, $(a,b,c)\in[-1,1]^3$, $F=(\text{discriminant},
 a^2-2b)$ (\texttt{examples/custom\_problem.py}, 25 lines including the
@@ -653,6 +690,91 @@ the default: it moves more samples, removes more candidate rejections and is
 faster. The remaining rejected candidates belong almost entirely to samples
 with boundary images. \todo{for those, project rejected candidates onto $X$
 instead of discarding them, to add samples along the diagram boundary.}
+
+%======================================================================
+\section{Plan: expensive (PDE-based) functionals}\label{sec:plan-pde}
+\emph{Status: plan only, nothing implemented.}
+
+\paragraph{Setting.} Diagrams such as $(\lambda_1(\Omega)|\Omega|,\
+T(\Omega)/|\Omega|^{2})$ or $(\lambda_1,\lambda_2)$ for parametrized shapes,
+where one evaluation of $F$ (and $DF$) at one sample requires solving PDEs
+(milliseconds to seconds). The current pipeline assumes a cheap vectorized $F$.
+
+\paragraph{Where evaluations are spent now} (per refinement level, $M$ samples):
+\begin{itemize}
+\item Algorithm 2: $\approx1$ batch ($F$ and $DF$ at all $M$ samples) per
+iteration, plus line-search trials; $q_2=1000$ iterations $\Rightarrow\approx10^3M$
+sample evaluations.
+\item Lloyd: each step solves $M$ projection problems (2.7) by
+Levenberg--Marquardt, i.e.\ up to tens of evaluations per sample per step.
+\item Refinement: Delaunay midpoints and projected sphere candidates need
+projections; re-centering (SLSQP) needs tens of evaluations per sample.
+\item Post-processing: \texttt{Result.Y}, \texttt{info()}, plots and metrics
+re-evaluate $F$.
+\end{itemize}
+
+\paragraph{Principles.}
+\begin{enumerate}
+\item \emph{The structure is separable}: $H$ depends on $x_i$ only through
+$F(x_i)$, and the Voronoi step is negligible compared with PDE solves. All
+evaluations are independent per sample: parallelize over samples.
+\item \emph{Count batches, not iterations}: the relevant cost is the number of
+batches (rounds of $M$ parallel solves). Use the cheap Voronoi geometry as
+much as possible between two batches: linearize $F$ around the current
+samples, $F(x_i+d_i)\approx y_i+J_id_i$, optimize the samples with this model
+(Voronoi only), then evaluate $F$ once at the new samples.
+\item \emph{Gradients must be cheap and smooth}: finite differences cost $2n$
+solves per sample; shape derivatives (Hadamard formulas, adjoint) cost
+$O(1)$ extra solves. With remeshing, $F$ is only piecewise smooth (mesh
+noise), which breaks quasi-Newton updates and line searches; use a fixed
+reference mesh deformed by a smooth parametrized map so that $x\mapsto F(x)$
+is smooth.
+\item \emph{Never evaluate twice}: store $Y$ and $J$ with every stage and
+memoize evaluations.
+\item \emph{Failures are normal}: a solve may fail for degenerate parameters;
+return NaN for that sample and treat it like an image outside $D$ (reject the
+move).
+\end{enumerate}
+
+\paragraph{Milestones.}
+\begin{description}
+\item[M1 --- accounting and reuse.] Evaluation counters and timers per run;
+store $Y$, $J$ in \texttt{Result} stages (no re-evaluation in
+\texttt{Y}, \texttt{info}, plots); \texttt{CachedProblem} (memoization by
+sample); NaN results handled per sample; checkpoint after every stage (and
+optionally every $k$ batches) with restart.
+\item[M2 --- parallel evaluation.] Per-sample interface
+\texttt{F\_and\_jac\_one(x)} and an adaptor \texttt{ParallelProblem(problem,
+executor)} built on \texttt{concurrent.futures.Executor}, so that process
+pools, MPI (\texttt{mpi4py.futures}) or Dask/Ray executors can be plugged in;
+chunking; optional sample identifiers passed to the user so that solvers can
+warm start (previous eigenvectors, meshes).
+\item[M3 --- batch-economical algorithms.] (i) \emph{Linearized Lloyd}: one
+Gauss--Newton step $d_i=J_i^{+}(c_i-y_i)$ (bounds handled as in the batched
+projection) per Lloyd step, i.e.\ one batch per step. (ii) \emph{Linearized
+CVT (trust region)}: inner problem $\min_d G(y+Jd)$ subject to the bounds and
+$\|d_i\|_\infty\le\Delta_i$, solved by \texttt{active\_set\_lbfgs} with the
+Voronoi energy only; outer step: one batch at $x+d$; per-sample acceptance
+from the model error $|F(x_i+d_i)-y_i-J_id_i|$ and global acceptance from the
+ratio of actual to predicted energy decrease; update $\Delta_i$. Expected:
+tens of batches per level instead of $\approx10^3$. (iii) Projections and
+re-centering for refinement from the linear model plus one correction
+batch. Compare numbers of batches and final energies with the current
+algorithms on \texttt{TrDet}, \texttt{ConvexShapes}, \texttt{FinslerHadwiger}
+using a counting wrapper (and an artificial delay to emulate cost).
+\item[M4 --- a PDE example.] Star-shaped or convex shapes given by a
+truncated Fourier series of the radius (or of the support function, cf.\
+\cite{BBO23} Section 5), fixed reference mesh of the disk mapped radially;
+first Dirichlet eigenvalue and torsional rigidity with shape derivatives;
+diagram of scale-invariant quantities with known bounds (Faber--Krahn,
+Saint-Venant, P\'olya) as checks. Solver to be decided (pure Python FEM such
+as scikit-fem; or FEniCSx; or the method of fundamental solutions).
+\end{description}
+
+\paragraph{Open decisions.} The PDE example and solver library (new
+dependency); the target computing environment (laptop cores, cluster with
+MPI); whether M3 becomes the default for all problems or an option selected
+by declared evaluation cost.
 
 %======================================================================
 \section{Open questions and next steps}

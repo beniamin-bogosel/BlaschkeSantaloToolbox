@@ -81,3 +81,28 @@ class TrDet(Problem):
                 cof = (-1) ** (i + j) * _det(sub)
             Jac[:, 1, k] = cof * (2.0 if i != j else 1.0)
         return Y, Jac
+
+    def reference_boundary(self, n=400):
+        """Closed polyline of the known boundary of the diagram, or None.
+
+        d = 2: exact, |q| - 2 <= det <= q^2 / 4 (Section 3 of [BBO23]).
+        d = 3: boundary conjectured in Section 4.6 of [BBO23] (top part; the
+        bottom part follows from the symmetry A -> -A); compare with
+        bscvt.boundary.extract_boundary.
+        """
+        t = np.linspace(0.0, 1.0, n)
+        if self.d == 2:
+            q = np.linspace(-2, 2, n)
+            return np.vstack([np.c_[q, q ** 2 / 4], np.c_[q[::-1], np.abs(q[::-1]) - 2]])
+        if self.d == 3:
+            parts = [np.c_[-3 + 2 * t, np.full(n, 4.0)]]           # (-2+x, 4)
+            x = -1 + 0.875 * t
+            parts.append(np.c_[2 * x + 1, x ** 2 - 2 * x + 1])      # x in [-1, -1/8]
+            x = 0.25 + (2 / 3 - 0.25) * t
+            parts.append(np.c_[3 * x, x ** 3 - 3 * x + 2])          # x in [1/4, 2/3]
+            x = 2 / 3 + t / 3
+            parts.append(np.c_[3 * x, x ** 3])                      # x in [2/3, 1]
+            top = np.vstack(parts)                                  # (-3, 4) -> (3, 1)
+            return np.vstack([top, -top])
+        return None
+

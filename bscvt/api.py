@@ -55,6 +55,16 @@ class Result:
         rel = np.linalg.norm(v["Y"] - v["centroid"], axis=1) / np.sqrt(v["area"])
         return np.flatnonzero(rel > threshold)
 
+    def boundary(self, stage=-1, alpha=1.5, original=True, **kw):
+        """Boundary of the diagram from the images of a stage
+        (bscvt.boundary.extract_boundary). original: in the coordinates of
+        the original problem when the run was normalized."""
+        from .boundary import extract_boundary
+        Y = self.problem.F(self.stages[stage]["X"])
+        if original and hasattr(self.problem, "to_original"):
+            Y = self.problem.to_original(Y)
+        return extract_boundary(Y, alpha=alpha, **kw)
+
     def summary(self):
         rows = []
         for k, s in enumerate(self.stages):

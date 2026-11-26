@@ -61,6 +61,7 @@ print(res.summary())
 res.plot()                                      # Voronoi cells, images, centroids
 res.save("tr_det_3")                            # .npz (samples) + .json (metadata)
 boundary = res.boundary_samples()               # samples with images on the boundary
+outline = res.boundary().loops[0]               # closed polyline of the diagram boundary
 ```
 
 ## Your own diagram
@@ -123,7 +124,8 @@ Things to know:
 | `bscvt.lloyd` | Algorithm 1 (Lloyd with projection) |
 | `bscvt.refine` | refinement around samples (spheres) or at Delaunay edge midpoints |
 | `bscvt.multigrid` | Algorithm 3 driver |
-| `bscvt.plotting` | `plot_diagram`, `plot_stages` |
+| `bscvt.boundary` | `extract_boundary` (diagram outline from the samples, Section 4.4), `distance_to_curve` |
+| `bscvt.plotting` | `plot_diagram`, `plot_stages`, `plot_boundary` |
 | `bscvt.reference` | optional loader for the original MATLAB results |
 
 Working notes documenting algorithms, experiments and results:

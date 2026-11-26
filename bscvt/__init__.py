@@ -16,8 +16,10 @@ from .optim import active_set_lbfgs
 from .lloyd import lloyd
 from .multigrid import multigrid, optimize
 from .api import run, Result
+from .boundary import extract_boundary, distance_to_curve
 
 __version__ = "0.2.0"
 __all__ = ["run", "Result", "Problem", "FunctionProblem", "ScaledProblem", "check_jacobian",
            "estimate_box", "clipped_voronoi", "cvt_energy", "CVTObjective",
-           "active_set_lbfgs", "lloyd", "multigrid", "optimize", "TrDet", "BOXES"]
+           "active_set_lbfgs", "lloyd", "multigrid", "optimize", "TrDet", "BOXES",
+           "extract_boundary", "distance_to_curve"]

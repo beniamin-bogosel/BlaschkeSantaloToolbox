@@ -52,3 +52,19 @@ def plot_stages(result, path=None, cells=True, size=4.2):
     if path is not None:
         fig.savefig(path, dpi=150)
     return fig
+
+
+def plot_boundary(boundary, ax=None, reference=None, **kw):
+    """Draw the loops of a bscvt.boundary.Boundary (and a reference curve)."""
+    import matplotlib.pyplot as plt
+    if ax is None:
+        ax = plt.gca()
+    style = dict(color="tab:red", lw=1.2)
+    style.update(kw)
+    for k, L in enumerate(boundary.loops):
+        L = np.vstack([L, L[:1]])
+        ax.plot(L[:, 0], L[:, 1], label="extracted boundary" if k == 0 else None, **style)
+    if reference is not None:
+        R = np.asarray(reference)
+        ax.plot(R[:, 0], R[:, 1], "k--", lw=0.8, label="reference")
+    return ax
