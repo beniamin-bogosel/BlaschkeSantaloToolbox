@@ -1,0 +1,364 @@
+\documentclass[11pt]{article}
+\usepackage[margin=2.5cm]{geometry}
+\usepackage{amsmath,amssymb,amsthm}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{siunitx}
+\usepackage[ruled,vlined,linesnumbered]{algorithm2e}
+\usepackage{xcolor}
+\usepackage{hyperref}
+\usepackage[capitalize]{cleveref}
+
+\newcommand{\R}{\mathbb{R}}
+\newcommand{\tr}{\operatorname{tr}}
+\newcommand{\Sym}{\operatorname{Sym}}
+\newcommand{\proj}{P}
+\newcommand{\todo}[1]{\textcolor{red}{[TODO: #1]}}
+\newtheorem{remark}{Remark}
+
+\title{\texttt{bscvt}: variational CVT for Blaschke--Santal\'o diagrams\\
+\large working notes --- algorithms, experiments, results}
+\author{}
+\date{\today}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+Working document for the open-source Python implementation (\texttt{bscvt})
+of the methods of \cite{BBO23}. It records the algorithms as implemented, the
+numerical experiments and their results. The original implementation relied on
+MATLAB (\texttt{fmincon}, active-set), Artelys Knitro (active-set) and the
+Geogram library; the present implementation uses only NumPy and SciPy.
+\end{abstract}
+
+\tableofcontents
+
+%======================================================================
+\section{Problem}
+
+Let $X=\prod_{j=1}^N[a_j,b_j]\subset\R^N$, $F:X\to\R^2$ of class $C^1$ and
+$D\supset F(X)$ a rectangle. For samples $x_1,\dots,x_M\in X$ with images
+$y_i=F(x_i)$ let $V_i$ be the Voronoi cells of the $y_i$ restricted to $D$,
+$|V_i|$ their areas and $c_i$ their centroids. The CVT energy and the
+objective of Algorithm~2 of \cite{BBO23} are
+\begin{equation}\label{eq:H}
+G(y_1,\dots,y_M)=\sum_{i=1}^M\int_{V_i}|y-y_i|^2\,dy,\qquad
+H(x_1,\dots,x_M)=G(F(x_1),\dots,F(x_M)),
+\end{equation}
+with
+\begin{equation}\label{eq:gradH}
+\nabla_{y_i}G=2|V_i|(y_i-c_i),\qquad
+\nabla_{x_i}H=2|V_i|\,DF(x_i)^T\big(F(x_i)-c_i\big).
+\end{equation}
+Algorithm 2 minimizes $H$ over $X^M$, a bound-constrained problem in
+$MN$ variables.
+
+\paragraph{Test problem (Section 3 of \cite{BBO23}).}
+$X=\Sym_d([-1,1])$, parametrized by its $N=d(d+1)/2$ independent entries,
+$F(A)=(\tr A,\det A)$. Then $\partial_{a_{ii}}\tr A=1$ and
+$\partial_{a_{ij}}\det A=(2-\delta_{ij})\,C_{ij}(A)$ with $C$ the cofactor
+matrix. Bounding boxes: $D=[-2.5,2.5]^2$ ($d=2$), $[-5,5]^2$ ($d=3$),
+$[-6,6]\times[-20,20]$ ($d=4$). $DF$ has rank one on diagonal matrices
+(\cite[Section~3]{BBO23}); for $d=2$ the diagram is known:
+$|q|-2\le\det\le q^2/4$, $q=\tr A\in[-2,2]$.
+
+%======================================================================
+\section{Voronoi diagrams restricted to a rectangle}\label{sec:voronoi}
+
+\paragraph{Reflection.} For a side $S$ of $D$ let $y'$ be the mirror image of
+$y$ across $S$. The bisector of $y$ and $y'$ is $S$, and for $z\in D$ we have
+$|z-y'|\ge|z-y|$, so mirror images never change cells inside $D$. Hence if
+every point whose (unclipped) cell crosses $S$ is mirrored across $S$, for all
+four sides, the cells of the original points in the enlarged diagram are
+exactly the clipped cells $V_i$.
+
+\paragraph{Implementation} (\texttt{bscvt/voronoi.py}).
+\begin{enumerate}
+\item Delaunay triangulation (Qhull) of the $y_i$ alone. The Voronoi
+vertices around $y_i$ are the circumcentres of the incident triangles; $y_i$
+is mirrored across $S$ if one of them lies beyond $S$. Points on the convex
+hull (unbounded cells) are mirrored across every side.
+\item Delaunay triangulation of the $y_i$ and the selected mirror images;
+$V_i$ is the convex polygon of the circumcentres of the triangles incident to
+$y_i$ (sorted by angle around $y_i$).
+\item With the vertices $v_k$ of $V_i$ expressed relative to $y_i$ and
+$\gamma_k=v_k\times v_{k+1}$:
+$|V_i|=\tfrac12\sum\gamma_k$,
+$\int_{V_i}(y-y_i)=\tfrac16\sum(v_k+v_{k+1})\gamma_k$,
+$\int_{V_i}|y-y_i|^2=\tfrac1{12}\sum(|v_k|^2+v_k\cdot v_{k+1}+|v_{k+1}|^2)\gamma_k$.
+Working relative to $y_i$ avoids cancellation. Everything is vectorized.
+\end{enumerate}
+Exactly coincident images are merged (the cell goes to one copy, the others
+get an empty cell, which is the continuous limit of $G$).
+
+\paragraph{Validation.} (i) A simpler reference implementation that mirrors
+all points and uses \texttt{scipy.spatial.Voronoi} agrees to machine precision
+(also for cocircular, collinear and clustered configurations; unit tests).
+(ii) The energies of the configurations saved by the original MATLAB/Geogram
+code reproduce Table~1 of \cite{BBO23} to all printed digits
+(\cref{tab:section3}).
+
+\paragraph{Cost.} Two Delaunay triangulations of about $M$ points; e.g.
+\SI{7}{ms} for $M=200$ and \SI{53}{ms} for $M=2123$ versus \SI{18}{ms} and
+\SI{151}{ms} for the reference implementation. Qhull dominates.
+\todo{a faster triangulation library would reduce this further.}
+
+%======================================================================
+\section{Algorithms}
+
+\subsection{Projection subproblem (2.7) for many samples}\label{sec:proj}
+Algorithm 1 and the Delaunay refinement need, for many targets $c$,
+\begin{equation}\label{eq:proj}
+\min_{x\in X}\ \tfrac12|F(x)-c|^2+\tfrac12\varepsilon^2|x-x_c|^2 ,
+\end{equation}
+($x_c$ centre of $X$, $\varepsilon=10^{-3}$; the small Tikhonov term selects a
+central solution when $F(x)=c$ has many solutions, as the regularized residual
+of the MATLAB code does). All problems are solved simultaneously by a
+vectorized bounded Levenberg--Marquardt method: at each step, variables at a
+bound whose gradient component points outward are frozen, the damped
+Gauss--Newton system is solved for the others (batched $N\times N$ solves),
+the step is projected onto $X$ and accepted if the objective decreases (then
+$\lambda\gets0.3\lambda$, else $\lambda\gets10\lambda$).
+
+\subsection{Algorithm 1 (Lloyd with projection)}
+$x_i\gets$ solution of \eqref{eq:proj} with $c=c_i$, started at $x_i$; stop
+when $\max_i|F(x_i^{new})-F(x_i)|<10^{-4}$ (\texttt{bscvt/lloyd.py}).
+
+\subsection{Algorithm 2 and the active-set L-BFGS method}\label{sec:asl}
+Algorithm 2 minimizes \eqref{eq:H} on $X^M$ with the gradient
+\eqref{eq:gradH}. The bound-constrained minimization uses a projected
+two-metric quasi-Newton method \cite{Bertsekas82,KimSraDhillon10} with an
+L-BFGS inverse Hessian on the free variables (\cref{alg:asl},
+\texttt{bscvt/optim.py}). $\proj$ denotes the projection onto the box.
+
+\begin{algorithm}[ht]
+\caption{Active-set L-BFGS (\texttt{active\_set\_lbfgs})}\label{alg:asl}
+\KwIn{$x_0$, bounds $\ell\le x\le u$, memory $m=15$, $\varepsilon_0=10^{-3}$, $c_1=10^{-4}$}
+\For{$k=0,1,\dots$}{
+  $g=\nabla f(x)$;\quad $p=x-\proj(x-g)$;\quad stop if $\|p\|_\infty\le$ gtol\;
+  $\varepsilon=\min(\varepsilon_0,\|p\|)$\;
+  $B=\{i: x_i\le\ell_i+\varepsilon,\ g_i>0\}\cup\{i:x_i\ge u_i-\varepsilon,\ g_i<0\}$, $F=B^c$\;
+  $d_F=-H_F\,g_F$ (two-loop recursion with the stored pairs $(s_F,y_F)$ restricted to $F$,
+  initial scaling $\gamma=s^Ty/y^Ty$ of the most recent valid pair)\;
+  $d_B=-\gamma\,g_B$\;
+  $t=1$; \While{$f(\proj(x+td))>f(x)+c_1\,g^T(\proj(x+td)-x)$}{
+     $t\gets$ safeguarded quadratic interpolation in $[0.1t,0.5t]$}
+  $s=x^+-x$, $y=\nabla f(x^+)-g$; store $(s,y)$ if $s^Ty>10^{-12}\|s\|\|y\|$\;
+  stop if $f$ did not decrease (relative $10^{-14}$) for 20 iterations\;
+}
+\end{algorithm}
+
+\begin{remark}
+If the line search fails, the memory is cleared and the step is repeated as a
+scaled projected-gradient step. In practice about one function evaluation per
+iteration is needed.
+\end{remark}
+
+\subsection{Re-centering (4.1)}
+$\min |x-x_c|_{10}$ (scaled to the box) subject to $F(x)=F(x_0)$, $x\in X$,
+solved per sample with SLSQP; the sample is replaced only if
+$|F(x)-F(x_0)|\le10^{-10}$ and the max-norm decreased
+(\texttt{bscvt/projection.py}).
+
+\subsection{Refinement (Section 4.2)}
+\textbf{(a) Spheres.} For $x_0$ with $\sigma_{\min}(DF(x_0))>10^{-3}$ let
+$W=V_2\Sigma^{-1}U^T$ (so $DF(x_0)W=I$) and add the admissible points
+$x_0+rW\theta_j$, $\theta_j=(\cos\frac{2\pi j}{n_{add}},\sin\frac{2\pi j}{n_{add}})$,
+with $r=0.25\times$ (distance from $F(x_0)$ to its nearest image), as in the
+MATLAB code (the paper states one third of the minimal distance).
+\textbf{(b) Delaunay.} Midpoints $y_m$ of Delaunay edges of the images with
+length in $[0.5,1.5]\times$ mean length; samples realizing $y_m$ are obtained
+from \eqref{eq:proj}, started at the average of the two endpoint samples
+(\texttt{bscvt/refine.py}).
+
+\subsection{Algorithm 3 (multi-grid)}
+Initialization with $M_0$ random samples, $q_1$ Lloyd iterations followed by
+Algorithm 2 ($q_2$ iterations); then $n_{ref}$ times: [re-centering +
+refinement (a)] or [refinement (b)], $q_1$ Lloyd iterations, Algorithm 2
+(\texttt{bscvt/multigrid.py}).
+
+%======================================================================
+\section{Experiments}
+
+\subsection{Section 3: $M=200$, 1000 iterations}\label{sec:exp-section3}
+Initial samples: those of the paper's Algorithm 2 runs (saved in
+\texttt{CvtMat\{2,3,4\}.mat}). Script: \texttt{examples/section3.py}.
+
+\begin{table}[ht]
+\centering
+\begin{tabular}{lccccc}
+\toprule
+ & \multicolumn{2}{c}{paper (Table 1)} & \multicolumn{3}{c}{this implementation}\\
+\cmidrule(lr){2-3}\cmidrule(lr){4-6}
+$d$ & Alg.~1 & Alg.~2 (Knitro) & Alg.~1 & Alg.~2, AS-L-BFGS & Alg.~2, L-BFGS-B \\
+\midrule
+2 & 19.249278 & 19.246159 & \textbf{19.242971} & 19.245469 & 19.247914\\
+3 & 218.595970 & \textbf{218.479052} & 218.710705 & 218.563215 & 218.506851\\
+4 & 2359.898079 & 2356.123844 & 2359.910220 & \textbf{2353.698064} & 2360.627574\\
+\bottomrule
+\end{tabular}
+\caption{Energy \eqref{eq:H} after (at most) 1000 iterations, same initial
+samples. Re-evaluating the paper's saved final configurations with
+\texttt{bscvt.voronoi} gives exactly the paper's values. Alg.~1: stopped at
+1000 iterations ($d=2,4$) or at the tolerance $10^{-4}$ (892 iterations,
+$d=3$).}\label{tab:section3}
+\end{table}
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=\textwidth]{figures/fig3_comparison.png}
+\caption{Final configurations ($M=200$). Top: paper (Knitro). Bottom:
+active-set L-BFGS. Red: images $F(x_i)$, blue: centroids.}\label{fig:section3}
+\end{figure}
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=\textwidth]{figures/convergence.png}
+\caption{Energy versus iteration (same initial samples).}\label{fig:convergence}
+\end{figure}
+
+\paragraph{Observations.}
+\begin{itemize}
+\item Active-set L-BFGS needs $\approx1$ function evaluation per iteration
+(1055/1056 evaluations for 1000 iterations, $d=3,4$) and decreases the energy
+much faster than L-BFGS-B in the first few hundred iterations
+(\cref{fig:convergence}).
+\item With the stall test, active-set L-BFGS terminates at a stationary point
+(projected gradient $3\cdot10^{-8}$ for $d=2$ after $\approx600$ iterations;
+$\approx1500$--$2000$ iterations for $d=3,4$), while the Knitro runs of the paper
+all stopped at the iteration limit.
+\item The problem is nonconvex with many local minima whose energies differ by
+about $10^{-4}$ in relative terms; the final value depends on the
+initialization and on the algorithmic parameters (memory, $\varepsilon_0$).
+For $d=3$ none of the runs from random initializations reached the paper's
+value 218.479; continuing the run from the paper's initialization gives
+218.5125.
+\item Wall time: 8--16\,s per run (with the slower reference Voronoi code).
+\end{itemize}
+
+\begin{table}[ht]
+\centering
+\begin{tabular}{llcccc}
+\toprule
+$d$ & solver & paper init & best & median & worst \\
+\midrule
+2 & AS-L-BFGS & 19.245469 & \textbf{19.244094} & \textbf{19.247011} & \textbf{19.249761}\\
+  & L-BFGS-B  & 19.244546 & 19.246590 & 19.248275 & 19.250837\\
+3 & AS-L-BFGS & 218.563215 & 218.527480 & 218.587022 & \textbf{218.652843}\\
+  & L-BFGS-B  & 218.483276 & \textbf{218.511660} & \textbf{218.575031} & 218.760795\\
+4 & AS-L-BFGS & 2353.698064 & \textbf{2355.298720} & \textbf{2358.107363} & \textbf{2359.967155}\\
+  & L-BFGS-B  & 2358.565784 & 2357.697840 & 2359.551108 & 2361.112286\\
+\bottomrule
+\end{tabular}
+\caption{Energies after 1000 iterations over 10 random initializations
+(\texttt{examples/multistart.py}); paper values: 19.246159, 218.479052,
+2356.123844. L-BFGS-B results from the paper initialization vary between runs
+(floating-point summation order).}\label{tab:multistart}
+\end{table}
+
+\subsection{Algorithm 3}\label{sec:exp-alg3}
+Setting as in Section 4.3 of \cite{BBO23}: $M_0=30$ random samples,
+$n_{ref}=3$, $n_{add}=5$, $q_1=50$, $q_2=1000$. Script:
+\texttt{examples/algorithm3.py}. Paper: $30\to104\to464\to2423$ samples
+($d=2$), final $2684$ ($d=3$) and $2043$ ($d=4$) samples.
+
+\paragraph{Comparison with the paper's multigrid runs.} The configurations of
+all stages of the paper's runs are saved in
+\texttt{ResultsKnitro/KnitroMat\{2\_2423,3\_2600,4\_2043\}.mat}; their energies
+are re-evaluated with \texttt{bscvt.voronoi} in \cref{tab:alg3}. Since the
+energy decreases with $M$, values at the same stage are comparable only up to
+the difference in sample numbers.
+
+\begin{table}[ht]
+\centering
+\begin{tabular}{llrrrr}
+\toprule
+$d$ & run & stage 0 & stage 1 & stage 2 & stage 3\\
+\midrule
+2 & paper (Knitro)   & 30 / 19.94663 & 104 / 19.32327 & 464 / 19.20110 & 2423 / 19.17687\\
+  & ours, spheres    & 30 / 19.84219 &  94 / 19.34258 & 411 / 19.20614 & 2129 / 19.17791\\
+  & ours, Delaunay   & 30 / 19.84219 &  97 / 19.33141 & 344 / 19.21184 & 1291 / 19.18118\\
+\midrule
+3 & paper (Knitro)   & 30 / 231.99319 & 110 / 219.99704 & 508 / 217.50328 & 2684 / 217.01900\\
+  & ours, spheres    & 30 / 229.92574 & 101 / 220.04641 & 464 / 217.49193 & 2389 / 217.03210\\
+  & ours, Delaunay   & 30 / 229.92574 &  97 / 220.30993 & 345 / 217.77759 & 1290 / 217.13752\\
+\midrule
+4 & paper (Knitro)   & 30 / 2764.23562 & 102 / 2404.66557 & 427 / 2329.97628 & 2043 / 2317.76450\\
+  & ours, spheres    & 30 / 2786.78840 &  96 / 2412.91996 & 375 / 2334.85107 & 1777 / 2318.56542\\
+\bottomrule
+\end{tabular}
+\caption{Algorithm 3: number of samples / energy \eqref{eq:H} after each
+stage. Different random initializations (30 samples) for the paper and for
+our runs.}\label{tab:alg3}
+\end{table}
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=\textwidth]{figures/alg3_d2_spheres.png}\\[1ex]
+\includegraphics[width=\textwidth]{figures/alg3_d3_spheres.png}\\[1ex]
+\includegraphics[width=\textwidth]{figures/alg3_d4_spheres.png}
+\caption{Algorithm 3 with re-centering and refinement (a), $d=2,3,4$ (rows).
+For $d=2$ the exact boundary is shown in black.}\label{fig:alg3}
+\end{figure}
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=\textwidth]{figures/alg3_d2_delaunay.png}\\[1ex]
+\includegraphics[width=\textwidth]{figures/alg3_d3_delaunay.png}
+\caption{Algorithm 3 with refinement (b) (Delaunay midpoints), $d=2,3$.}\label{fig:alg3-delaunay}
+\end{figure}
+
+\paragraph{Observations.}
+\begin{itemize}
+\item The sample numbers per stage are close to the paper's
+($30\to94\to411\to2129$ vs.\ $30\to104\to464\to2423$ for $d=2$), and so are
+the energies. In the last refinement, (a) skips the samples with
+rank-deficient $DF$ (31, 17, 7 samples for $d=2,3,4$; e.g.\ the upper boundary
+$\det=q^2/4$ for $d=2$) and discards the candidates leaving $X$: 182/1900
+($d=2$), 310/2235 ($d=3$), 438/1840 ($d=4$). Re-centering moved 75/411,
+21/464 and 94/375 samples; \todo{why so few for $d=3$?} Refinement (b) multiplies the number of samples by about 3.7
+per stage instead of 5.
+\item $d=2$: all images lie in the exact diagram; the largest distance from a
+point of the exact boundary to the nearest image is $0.039$ ($M=2129$; mean
+nearest-neighbour distance $0.051$), against $0.035$ for the paper's
+$M=2423$ configuration (mean nearest-neighbour distance $0.048$).
+\item $d=3,4$: the diagrams have the shape of Fig.~7 of \cite{BBO23}. Along
+the vertical boundaries $\tr A=\pm d$ the images are spaced like interior
+images (median gap $0.132$ vs.\ interior nearest-neighbour distance $0.112$
+for $d=3$; paper: $0.119$ vs.\ $0.105$).
+\item In the last stages Algorithm 2 stops at the iteration limit $q_2=1000$.
+Wall time of the last stage: 142\,s ($d=2$), 178\,s ($d=3$), 192\,s ($d=4$),
+five runs in parallel on 12 cores; one evaluation of $H$ costs
+$\approx\SI{55}{ms}$ for $M\approx2000$, Qhull being the main cost. The
+re-centering (SLSQP, sequential) costs $2$--$12$\,s per stage.
+\end{itemize}
+
+%======================================================================
+\section{Open questions and next steps}
+\begin{itemize}
+\item Images with rank-deficient $DF$ (diagonal matrices) behave like boundary
+points (Remark 2.3(b) of \cite{BBO23}); they may be responsible for the many
+nearby local minima.
+\item Compare the boundary of the computed diagrams with the conjectured
+parametrizations of Section 4.6 ($d=3,4$).
+\item Section 5 (area, perimeter, moment of inertia of convex sets) and the
+three-dimensional diagram of Section 4.7.
+\end{itemize}
+
+\begin{thebibliography}{9}
+\bibitem{BBO23} B.~Bogosel, G.~Buttazzo, E.~Oudet,
+\emph{On the numerical approximation of Blaschke--Santal\'o diagrams using
+Centroidal Voronoi Tessellations}, arXiv:2302.00603, 2023.
+\bibitem{Bertsekas82} D.~P.~Bertsekas, \emph{Projected Newton methods for
+optimization problems with simple constraints}, SIAM J. Control Optim.
+20(2):221--246, 1982.
+\bibitem{KimSraDhillon10} D.~Kim, S.~Sra, I.~S.~Dhillon, \emph{Tackling
+box-constrained optimization via a new projected quasi-Newton approach}, SIAM
+J. Sci. Comput. 32(6):3548--3563, 2010.
+\bibitem{LiuEtAl09} Y.~Liu, W.~Wang, B.~L\'evy, F.~Sun, D.-M.~Yan, L.~Lu,
+C.~Yang, \emph{On centroidal Voronoi tessellation --- energy smoothness and
+fast computation}, ACM Trans. Graph. 28(4), 2009.
+\end{thebibliography}
+
+\end{document}

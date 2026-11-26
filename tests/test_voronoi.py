@@ -64,3 +64,26 @@ def test_cells_are_returned():
     for poly, a in zip(v["cells"], v["area"]):
         x, y = poly[:, 0], poly[:, 1]
         assert 0.5 * np.sum(x * np.roll(y, -1) - np.roll(x, -1) * y) == pytest.approx(a)
+
+
+@pytest.mark.parametrize("case", ["uniform", "clustered", "grid", "collinear", "three"])
+def test_fast_matches_reference(case):
+    from bscvt.voronoi import clipped_voronoi_reference
+    rng = np.random.default_rng(7)
+    box = BOX
+    if case == "uniform":
+        Y = random_points(800, seed=8)
+    elif case == "clustered":            # small cloud in a large box
+        Y = 0.05 * rng.standard_normal((300, 2)) + [0.3, 0.2]
+    elif case == "grid":                 # cocircular quadruples
+        g = np.linspace(-0.9, 0.9, 12)
+        Y = np.stack(np.meshgrid(g, g), -1).reshape(-1, 2)
+    elif case == "collinear":
+        Y = np.c_[np.linspace(-1.5, 2.5, 30), np.zeros(30)]
+    else:
+        Y = random_points(3, seed=9)
+    a = clipped_voronoi(Y, box)
+    b = clipped_voronoi_reference(Y, box)
+    assert a["G"] == pytest.approx(b["G"], rel=1e-12)
+    assert np.allclose(a["area"], b["area"], atol=1e-12)
+    assert np.allclose(a["grad"], b["grad"], atol=1e-12)

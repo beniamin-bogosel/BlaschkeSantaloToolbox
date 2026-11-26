@@ -19,3 +19,6 @@ venv/
 .idea/
 .vscode/
 .claude/settings.local.json
+
+# LaTeX build output
+docs/build/

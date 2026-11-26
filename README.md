@@ -45,7 +45,14 @@ print(res["f"], res["message"])
 | `bscvt.matrices` | `TrDet(d)`: F(A) = (tr A, det A) on symmetric d×d matrices with entries in [−1,1], with Jacobian |
 | `bscvt.objective` | `CVTObjective`: H = G ∘ F and its gradient |
 | `bscvt.optim` | `active_set_lbfgs`: bound-constrained projected two-metric quasi-Newton method |
+| `bscvt.projection` | batched projection problem (2.7) (bounded Levenberg–Marquardt) and re-centering (4.1) |
+| `bscvt.lloyd` | Algorithm 1 (Lloyd with projection) |
+| `bscvt.refine` | refinement around samples (spheres) or at Delaunay edge midpoints |
+| `bscvt.multigrid` | Algorithm 3 (multi-grid) |
 | `bscvt.reference` | optional loader for the original MATLAB results |
+
+Working notes documenting algorithms, experiments and results:
+`docs/notes.tex` (`cd docs && pdflatex -output-directory=build notes.tex`).
 
 ### The optimizer
 
@@ -78,6 +85,10 @@ Results at the same budget (1000 iterations) from the paper's initial samples
 
 The energy is nonconvex with many local minima of nearly equal value, so
 individual runs depend on the initialization (see `examples/multistart.py`).
+
+Algorithm 3 (multi-grid, 30 initial samples, 3 refinements):
+
+    python examples/algorithm3.py --d 3 --method spheres     # or --method delaunay
 
 ### Reference data
 
