@@ -1,0 +1,21 @@
+# Original MATLAB code and data (kept locally, not distributed)
+reference_code/
+# Paper PDF
+paper/
+# Generated output
+results/
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.pytest_cache/
+.venv/
+venv/
+
+# Editors / tools
+.idea/
+.vscode/
+.claude/settings.local.json
