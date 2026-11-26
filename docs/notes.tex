@@ -18,7 +18,8 @@
 
 \title{\texttt{bscvt}: variational CVT for Blaschke--Santal\'o diagrams\\
 \large working notes --- algorithms, experiments, results}
-\author{}
+\author{Beniamin Bogosel\\[0.5ex]
+\small developed with Claude (Anthropic)}
 \date{\today}
 
 \begin{document}
@@ -29,7 +30,9 @@ Working document for the open-source Python implementation (\texttt{bscvt})
 of the methods of \cite{BBO23}. It records the algorithms as implemented, the
 numerical experiments and their results. The original implementation relied on
 MATLAB (\texttt{fmincon}, active-set), Artelys Knitro (active-set) and the
-Geogram library; the present implementation uses only NumPy and SciPy.
+Geogram library; the present implementation uses only NumPy and SciPy, with
+an optional C++ backend built on Geogram. The code and this document were
+developed by Beniamin Bogosel with Claude (Anthropic) as a coding assistant.
 \end{abstract}
 
 \tableofcontents
@@ -692,89 +695,124 @@ with boundary images. \todo{for those, project rejected candidates onto $X$
 instead of discarding them, to add samples along the diagram boundary.}
 
 %======================================================================
-\section{Plan: expensive (PDE-based) functionals}\label{sec:plan-pde}
+\section{Plan: user-supplied, possibly expensive functionals}\label{sec:plan-pde}
 \emph{Status: plan only, nothing implemented.}
 
-\paragraph{Setting.} Diagrams such as $(\lambda_1(\Omega)|\Omega|,\
-T(\Omega)/|\Omega|^{2})$ or $(\lambda_1,\lambda_2)$ for parametrized shapes,
-where one evaluation of $F$ (and $DF$) at one sample requires solving PDEs
-(milliseconds to seconds). The current pipeline assumes a cheap vectorized $F$.
+\paragraph{Goal.} The user comes with a map $F:X\to\R^2$ and its Jacobian,
+implemented in their own code (for instance a PDE solver computing an
+eigenvalue and a torsional rigidity, with shape derivatives); the toolbox
+calls it and does everything else: sampling, parallel evaluation, caching,
+failure handling, the CVT optimization, refinement, boundary extraction and
+output. The toolbox ships no PDE solver: examples involving PDEs are
+demonstrations of the interface. One evaluation may take milliseconds to
+minutes.
 
-\paragraph{Where evaluations are spent now} (per refinement level, $M$ samples):
+\subsection{The interface (the central part of the plan)}
+\paragraph{What the user provides.} One of
+\begin{enumerate}
+\item a \emph{per-sample} callable \texttt{f(x) -> (y, J)}, $x\in\R^n$,
+$y\in\R^2$, $J\in\R^{2\times n}$: the natural form for solvers; the toolbox
+handles batching and parallelism;
+\item a \emph{batch} callable \texttt{F\_and\_jac(X) -> (Y, J)} (the current
+\texttt{Problem} interface): for cheap vectorized maps, or when the user
+already parallelizes;
+\item an \emph{external program} (FreeFEM, MATLAB, C++, a solver in another
+Python environment) wrapped by a thin adaptor: a command template and a file
+protocol (parameters written to, results read from \texttt{.npy}/JSON files),
+or a user function calling it.
+\end{enumerate}
+plus the parameter box ($n$, $\ell$, $u$), optionally the bounding box $D$, a
+sampler for initial parameters, and a declared or measured cost.
+
+\paragraph{Contract for the callable.}
 \begin{itemize}
-\item Algorithm 2: $\approx1$ batch ($F$ and $DF$ at all $M$ samples) per
-iteration, plus line-search trials; $q_2=1000$ iterations $\Rightarrow\approx10^3M$
-sample evaluations.
-\item Lloyd: each step solves $M$ projection problems (2.7) by
-Levenberg--Marquardt, i.e.\ up to tens of evaluations per sample per step.
-\item Refinement: Delaunay midpoints and projected sphere candidates need
-projections; re-centering (SLSQP) needs tens of evaluations per sample.
-\item Post-processing: \texttt{Result.Y}, \texttt{info()}, plots and metrics
-re-evaluate $F$.
+\item \emph{Inputs}: $x$ in the box (never outside), a stable sample
+identifier and an optional per-sample state (for warm starts: previous
+eigenvectors, deformed mesh, solver context).
+\item \emph{Outputs}: $(y,J)$; $J$ is required for the efficient algorithms
+(finite differences are possible, at $2n$ extra evaluations, and flagged as
+such). Failures are reported by raising an exception or returning NaN; the
+toolbox then rejects the corresponding move for this sample only and records
+the event.
+\item \emph{Regularity}: $x\mapsto F(x)$ should be smooth (e.g.\ a fixed
+reference mesh deformed by the parameters rather than remeshing, which adds
+noise that breaks quasi-Newton methods and line searches); deterministic
+outputs for identical inputs.
+\item \emph{Execution}: picklable (or importable by name) so that it can run in
+worker processes or on remote machines; no reliance on global state shared
+between calls except through the provided per-sample state.
 \end{itemize}
 
-\paragraph{Principles.}
-\begin{enumerate}
-\item \emph{The structure is separable}: $H$ depends on $x_i$ only through
-$F(x_i)$, and the Voronoi step is negligible compared with PDE solves. All
-evaluations are independent per sample: parallelize over samples.
-\item \emph{Count batches, not iterations}: the relevant cost is the number of
-batches (rounds of $M$ parallel solves). Use the cheap Voronoi geometry as
-much as possible between two batches: linearize $F$ around the current
-samples, $F(x_i+d_i)\approx y_i+J_id_i$, optimize the samples with this model
-(Voronoi only), then evaluate $F$ once at the new samples.
-\item \emph{Gradients must be cheap and smooth}: finite differences cost $2n$
-solves per sample; shape derivatives (Hadamard formulas, adjoint) cost
-$O(1)$ extra solves. With remeshing, $F$ is only piecewise smooth (mesh
-noise), which breaks quasi-Newton updates and line searches; use a fixed
-reference mesh deformed by a smooth parametrized map so that $x\mapsto F(x)$
-is smooth.
-\item \emph{Never evaluate twice}: store $Y$ and $J$ with every stage and
-memoize evaluations.
-\item \emph{Failures are normal}: a solve may fail for degenerate parameters;
-return NaN for that sample and treat it like an image outside $D$ (reject the
-move).
-\end{enumerate}
+\paragraph{What the toolbox does on entry.} A short \emph{diagnosis} before
+any long run: time one evaluation (cost estimate), check the Jacobian against
+finite differences on one or two samples (cost $2n$ evaluations each, made
+optional for very expensive $F$), probe smoothness along a short segment
+(detects mesh noise), check output shapes and finiteness, estimate the
+bounding box from the initial samples. The measured cost selects the default
+algorithms (below) and is reported to the user.
 
-\paragraph{Milestones.}
+\subsection{Execution layer}
 \begin{description}
-\item[M1 --- accounting and reuse.] Evaluation counters and timers per run;
-store $Y$, $J$ in \texttt{Result} stages (no re-evaluation in
-\texttt{Y}, \texttt{info}, plots); \texttt{CachedProblem} (memoization by
-sample); NaN results handled per sample; checkpoint after every stage (and
-optionally every $k$ batches) with restart.
-\item[M2 --- parallel evaluation.] Per-sample interface
-\texttt{F\_and\_jac\_one(x)} and an adaptor \texttt{ParallelProblem(problem,
-executor)} built on \texttt{concurrent.futures.Executor}, so that process
-pools, MPI (\texttt{mpi4py.futures}) or Dask/Ray executors can be plugged in;
-chunking; optional sample identifiers passed to the user so that solvers can
-warm start (previous eigenvectors, meshes).
-\item[M3 --- batch-economical algorithms.] (i) \emph{Linearized Lloyd}: one
-Gauss--Newton step $d_i=J_i^{+}(c_i-y_i)$ (bounds handled as in the batched
-projection) per Lloyd step, i.e.\ one batch per step. (ii) \emph{Linearized
-CVT (trust region)}: inner problem $\min_d G(y+Jd)$ subject to the bounds and
-$\|d_i\|_\infty\le\Delta_i$, solved by \texttt{active\_set\_lbfgs} with the
-Voronoi energy only; outer step: one batch at $x+d$; per-sample acceptance
-from the model error $|F(x_i+d_i)-y_i-J_id_i|$ and global acceptance from the
-ratio of actual to predicted energy decrease; update $\Delta_i$. Expected:
-tens of batches per level instead of $\approx10^3$. (iii) Projections and
-re-centering for refinement from the linear model plus one correction
-batch. Compare numbers of batches and final energies with the current
-algorithms on \texttt{TrDet}, \texttt{ConvexShapes}, \texttt{FinslerHadwiger}
-using a counting wrapper (and an artificial delay to emulate cost).
-\item[M4 --- a PDE example.] Star-shaped or convex shapes given by a
-truncated Fourier series of the radius (or of the support function, cf.\
-\cite{BBO23} Section 5), fixed reference mesh of the disk mapped radially;
-first Dirichlet eigenvalue and torsional rigidity with shape derivatives;
-diagram of scale-invariant quantities with known bounds (Faber--Krahn,
-Saint-Venant, P\'olya) as checks. Solver to be decided (pure Python FEM such
-as scikit-fem; or FEniCSx; or the method of fundamental solutions).
+\item[Evaluator.] One object between the algorithms and the user code: it
+receives batches of (sample id, $x$), skips those already known (memoization
+by sample and exact parameter value), dispatches the rest to a
+\texttt{concurrent.futures.Executor} (serial or a local process pool; other
+executors can be plugged in), gathers $(y,J)$, applies timeouts,
+records failures, and counts evaluations and batches with timings.
+\item[Storage.] $Y$ and $J$ are stored with every stage of a
+\texttt{Result}: results, plots, metrics and boundaries never re-evaluate
+$F$. Runs are checkpointed after every stage (and every $k$ batches) and can
+be resumed.
 \end{description}
 
-\paragraph{Open decisions.} The PDE example and solver library (new
-dependency); the target computing environment (laptop cores, cluster with
-MPI); whether M3 becomes the default for all problems or an option selected
-by declared evaluation cost.
+\subsection{Algorithms economical in batches}
+For expensive $F$ the cost is the number of \emph{batches} (rounds of up to
+$M$ parallel evaluations), while the Voronoi geometry between two batches is
+essentially free. Currently a level costs $\approx10^3$ batches in
+Algorithm~2 plus many inside Lloyd, re-centering and projections.
+\begin{itemize}
+\item \emph{Linearized Lloyd}: one Gauss--Newton step $d_i=J_i^{+}(c_i-y_i)$
+(bounds handled as in the batched projection) per Lloyd step: one batch per
+step.
+\item \emph{Linearized CVT with a trust region}: inner problem
+$\min_d G(y+Jd)$ subject to the bounds and $\|d_i\|_\infty\le\Delta_i$,
+solved by \texttt{active\_set\_lbfgs} with the Voronoi energy only; then one
+batch at $x+d$; per-sample acceptance from the model error
+$|F(x_i+d_i)-y_i-J_id_i|$, global acceptance from the ratio of actual to
+predicted energy decrease, update of $\Delta_i$. Expected: tens of batches per
+level instead of $\approx10^3$.
+\item \emph{Refinement and re-centering} from the linear model plus one
+correction batch.
+\item The current algorithms remain the default for cheap $F$; the choice is
+made from the measured cost (overridable).
+\end{itemize}
+Validation: numbers of batches and final energies against the current
+algorithms on \texttt{TrDet}, \texttt{ConvexShapes}, \texttt{FinslerHadwiger},
+with a wrapper adding an artificial delay to emulate an expensive $F$.
+
+\subsection{Milestones}
+\begin{description}
+\item[M1] Interface and diagnosis: per-sample callables, the contract above,
+failure handling, \texttt{diagnose(problem)} (timing, Jacobian check,
+smoothness probe).
+\item[M2] Evaluator: memoization, executors, counters, storage of $Y,J$ in
+results, checkpoint/restart; adaptor for external programs.
+\item[M3] Batch-economical algorithms and automatic selection by cost.
+\item[M4] Demonstration with a user-side PDE solver (e.g.\ first Dirichlet
+eigenvalue and torsional rigidity of shapes given by a truncated Fourier
+series, fixed reference mesh deformed radially, shape derivatives), checked
+against Faber--Krahn, Saint-Venant and P\'olya inequalities; the solver lives
+in \texttt{examples/}, not in the toolbox.
+\end{description}
+
+\paragraph{Target environment.} A personal machine (laptop or workstation):
+parallelism over the local cores with a process pool
+(\texttt{concurrent.futures.ProcessPoolExecutor}); the executor stays
+pluggable, but clusters (MPI, Dask, Ray) are not a goal for now.
+
+\paragraph{Open decisions.} Solver used for the M4 demonstration (scikit-fem,
+FEniCSx, method of fundamental solutions, or an existing code of the user);
+file protocol for external programs.
 
 %======================================================================
 \section{Open questions and next steps}

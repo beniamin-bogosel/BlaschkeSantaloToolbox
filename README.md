@@ -198,6 +198,10 @@ initializations and the reference tests are skipped.
 
     pytest
 
+## Authors
+
+Beniamin Bogosel; developed with Claude (Anthropic) as a coding assistant.
+
 ## License
 
 MIT, see [LICENSE](LICENSE).
