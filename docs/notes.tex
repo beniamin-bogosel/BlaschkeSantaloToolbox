@@ -695,8 +695,121 @@ with boundary images. \todo{for those, project rejected candidates onto $X$
 instead of discarding them, to add samples along the diagram boundary.}
 
 %======================================================================
+\section{User-supplied functions: interface and first tests}\label{sec:user}
+\paragraph{Implemented} (first part of milestones M1--M2 of
+\cref{sec:plan-pde}).
+\begin{itemize}
+\item \texttt{bscvt.UserFunction(f, n, lb, ub, box, jac=True, n\_jobs, cache)}
+(\texttt{bscvt/user.py}): turns a per-sample function
+\texttt{f(x) -> (y, J)} (or \texttt{f(x) -> y} with \texttt{jac=False}) into a
+problem. Batches are evaluated in the calling process or in a local process
+pool (\texttt{concurrent.futures.ProcessPoolExecutor}; small batches stay in
+the calling process), results are memoized by exact parameter value, and an
+exception or a non-finite output marks the sample as failed ($y=$ NaN): the
+algorithms then reject the corresponding move (objective $+\infty$, Lloyd and
+projection steps not taken, refined samples discarded). Counters:
+evaluations, batches, cache hits, failures, evaluation time. Worker processes
+are started with \texttt{spawn} (\texttt{fork} from a multi-threaded process
+can deadlock; \texttt{spawn} is also the default on macOS and Windows), so
+\texttt{f} must be importable by module and name; if the pool cannot be used
+(e.g.\ a lambda, or a function defined interactively) the evaluation falls
+back to the calling process with a warning. On this machine the pool gives a
+speed-up of 3.1 with 4 workers on the $(A,P,W)$ function (4000 evaluations:
+1.33\,s serial, 0.43\,s with 4 workers; no gain beyond 4).
+\item \texttt{bscvt.diagnose(problem)} (\texttt{bscvt/diagnose.py}): time per
+evaluation, output shapes and finiteness, Jacobian against central
+differences, deviation of $F$ from a quadratic along a short segment
+(smoothness).
+\end{itemize}
+The user code lives outside the toolbox (\texttt{examples/user\_*/}, numpy
+and scipy only); a script of about ten lines hands it to the toolbox.
+
+\subsection{A hard case: the $(A,D,r)$ diagram}
+Reference \cite{DelyonHenrotPrivat}: area, diameter and inradius of planar
+convex sets, $x=2r/D$, $y=\pi r^2/A$; the diagram is known exactly (upper
+curve: two-cap bodies; lower curve: symmetric slices for $x\le 2/D^*$ and
+smoothed nonagons above, $D^*\approx2.38873$ computed as the root of
+$|K_S(D)|=|K_E(D)|$). User parametrization: convex hull of $m=12$ points in
+$[-1,1]^2$ (any parameter admissible); $A$ by the shoelace formula, $D$ as
+the largest vertex distance, $r$ by a linear program over the hull edges,
+derivatives through the maximizing pair and the active constraints of the LP
+(\texttt{examples/user\_adr/adr.py}; Jacobian check $3\cdot10^{-10}$).
+
+Findings:
+\begin{itemize}
+\item \emph{A toolbox bug.} The projection (2.7) regularized towards the
+centre of the parameter box (as in the MATLAB code). Here $F$ is invariant
+under dilations of the points, so every Lloyd step shrank the shapes; after
+some iterations the hulls had size $10^{-6}$, the absolute tolerances of the
+LP became meaningless, 6\% of the evaluations failed and three images were
+slightly outside the exact diagram. The regularization now anchors at the
+starting point (\texttt{project(\dots, anchor="start")}, default); afterwards:
+no failures, all 183 images inside the exact diagram, lower energy.
+\item \emph{A user-side lesson.} Compute invariant quantities on normalized
+data ($Q=(P-\bar P)/s$); by invariance $D_PF=D_QF/s$.
+\item \emph{Non-smoothness.} $D$ and $r$ are maxima: $F$ is only piecewise
+smooth. The run (three levels, 183 samples, 710\,s) covers the middle of the
+diagram but resolves its boundary poorly (Hausdorff distance 0.154, about
+7 spacings); the extremal sets are also made of circular arcs, which hulls
+of 12 points approximate coarsely. This example is kept as a stress test for
+non-smooth functionals.
+\end{itemize}
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=0.85\textwidth]{figures/user_adr.jpg}
+\caption{$(A,D,r)$ with hulls of 12 points: samples, Voronoi cells, extracted
+boundary (blue) and exact curves (black); dotted: the classical inequalities
+$4A\le\pi D^2$ and $A\le2rD$.}\label{fig:user-adr}
+\end{figure}
+
+\subsection{A smooth case: the $(A,P,W)$ diagram of convex polygons}
+User code \texttt{examples/user\_apw/apw.py}: same hulls of $m=12$ points,
+$x=4\pi A/P^2$, $y=A^2/(2\pi W)$ with $W$ the polar moment about the centroid
+($W=W_0-|S|^2/A$ from the polygon formulas); both coordinates are $1$ for the
+disk. Checks: square $(\pi/4,3/\pi)$, equilateral triangle
+$(\pi/(3\sqrt3),3\sqrt3/(2\pi))=(0.6046,0.8270)$, regular $k$-gons tend to
+$(1,1)$, Jacobian error $6\cdot10^{-10}$, 0.4\,ms per evaluation.
+
+Run (refinement (a), 3 levels, $q_2=500$, 4 processes): $20\to73\to218\to914$
+samples, all images in $(0,1]^2$, 658\,s. The diagram is filled from the
+degenerate corner $(0,0)$ to near the disk; its upper-left boundary has a
+corner at the equilateral triangle. The diagram of Section~5 (two axes of
+symmetry, rescaled) lies inside where hulls of 12 points can reach;
+non-symmetric shapes (triangles) extend the diagram above it, while near the
+lower-right part the 50-parameter symmetric shapes reach further than 12
+points can (rounded shapes need many vertices).
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=0.85\textwidth]{figures/user_apw.jpg}
+\caption{$(A,P,W)$ for hulls of 12 points (red) and, rescaled, the diagram of
+Section~5 for shapes with two axes of symmetry (blue).}\label{fig:user-apw}
+\end{figure}
+
+\subsection{Cost: the case for batch-economical algorithms}
+\begin{center}
+\begin{tabular}{lrrrrr}
+\toprule
+example & samples & evaluations & batches & cache hits & failures\\
+\midrule
+$(A,D,r)$, Delaunay, 2 levels & 183 & 383\,481 & 17\,065 & 113\,942 & 0\\
+$(A,P,W)$, spheres, 3 levels & 914 & 1\,654\,291 & 153\,636 & 1\,494\,412 & 20\,609\\
+\bottomrule
+\end{tabular}
+\end{center}
+Most batches contain a single sample: re-centering (SLSQP, one sample at a
+time) and the active-set loops of the projections. With a solver taking one
+second per evaluation and four cores, the $(A,P,W)$ run would take days. This
+quantifies milestone M3: batch the re-centering (all samples in lock-step, or
+from the linear model), linearized Lloyd steps, and the trust-region
+linearized CVT. The failures of the $(A,P,W)$ run (1.2\%) are flat hulls
+reached during projections and are absorbed as designed.
+
+%======================================================================
 \section{Plan: user-supplied, possibly expensive functionals}\label{sec:plan-pde}
-\emph{Status: plan only, nothing implemented.}
+\emph{Status: the interface (\texttt{UserFunction}, \texttt{diagnose}) is
+implemented and tested (\cref{sec:user}); the rest is planned.}
 
 \paragraph{Goal.} The user comes with a map $F:X\to\R^2$ and its Jacobian,
 implemented in their own code (for instance a PDE solver computing an
@@ -841,6 +954,9 @@ differences are amplified by the nonconvex optimization); only statistically.
 Centroidal Voronoi Tessellations}, arXiv:2302.00603, 2023.
 \bibitem{Bogosel25FH} B.~Bogosel, \emph{Optimal Finsler--Hadwiger
 inequalities}, arXiv:2508.06285, 2025.
+\bibitem{DelyonHenrotPrivat} A.~Delyon, A.~Henrot, Y.~Privat, \emph{The
+missing $(A,D,r)$ diagram}, Ann.\ Inst.\ Fourier 72(5), 2022;
+arXiv:2005.05749.
 \bibitem{Bertsekas82} D.~P.~Bertsekas, \emph{Projected Newton methods for
 optimization problems with simple constraints}, SIAM J. Control Optim.
 20(2):221--246, 1982.

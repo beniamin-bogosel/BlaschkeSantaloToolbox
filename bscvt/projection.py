@@ -1,11 +1,11 @@
 """Small per-sample subproblems, solved for all samples at once.
 
 project(problem, X0, C):  problem (2.7)
-    min_{x in X}  1/2 |F(x) - c|^2 + 1/2 eps^2 |x - x_c|^2
+    min_{x in X}  1/2 |F(x) - c|^2 + 1/2 eps^2 |x - x_0|^2
   for every row of X0 / C simultaneously, with a vectorized bounded
-  Levenberg-Marquardt method (x_c = centre of the box; the small Tikhonov term
-  selects a well-defined, central solution when F(x) = c has many solutions,
-  in the spirit of the regularized residual of MoveCenter4 in the MATLAB code).
+  Levenberg-Marquardt method; the small Tikhonov term selects, among the
+  solutions of F(x) = c, one close to the starting point x_0 (the MATLAB code
+  regularized towards the centre of the box instead: anchor="center").
 
 recenter(problem, X):  problem (4.1)
     min |x - x_c|_p   s.t.  F(x) = F(x0),  x in X
@@ -26,8 +26,15 @@ def _bounds(problem, n):
 
 
 def project(problem, X0, C, eps=1e-3, maxit=100, gtol=1e-14, ftol=1e-12,
-            xtol=1e-13, return_info=False):
+            xtol=1e-13, anchor="start", return_info=False):
     """Solve (2.7) for every row of X0 (start) / C (target).
+
+    The small regularization 1/2 eps^2 |x - x_a|^2 selects one solution when
+    F(x) = c has many: anchor="start" (default) takes x_a = X0 (the solution
+    closest to the current sample); anchor="center" takes the centre of the
+    box, as in the original MATLAB code -- which, when F is invariant under
+    some transformation of the parameters (e.g. scaling of a shape), drifts
+    the samples along the invariance at every call (shapes shrink to a point).
 
     Vectorized bounded Levenberg-Marquardt; only the samples that have not
     converged are evaluated. A sample stops when its projected gradient is
@@ -39,26 +46,31 @@ def project(problem, X0, C, eps=1e-3, maxit=100, gtol=1e-14, ftol=1e-12,
     C = np.asarray(C, dtype=float)
     M, n = X.shape
     lb, ub = _bounds(problem, n)
-    xc = 0.5 * (lb + ub)
     X = np.clip(X, lb, ub)
+    if anchor == "start":
+        XA = X.copy()
+    elif anchor == "center":
+        XA = np.broadcast_to(0.5 * (lb + ub), X.shape)
+    else:
+        raise ValueError(anchor)
     eps2 = eps * eps
     I = np.eye(n)
     diag = np.arange(n)
 
-    def evaluate(Xs, Cs):
+    def evaluate(Xs, Cs, XAs):
         Y, J = problem.F_and_jac(Xs)
         r = Y - Cs
-        f = 0.5 * np.sum(r * r, 1) + 0.5 * eps2 * np.sum((Xs - xc) ** 2, 1)
+        f = 0.5 * np.sum(r * r, 1) + 0.5 * eps2 * np.sum((Xs - XAs) ** 2, 1)
         return r, J, f
 
-    r, J, f = evaluate(X, C)
+    r, J, f = evaluate(X, C, XA)
     lam = np.full(M, 1e-3)
     act = np.arange(M)
     nit = 0
     while act.size and nit < maxit:
         nit += 1
         Xa, ra, Ja, fa, la = X[act], r[act], J[act], f[act], lam[act]
-        g = np.einsum("mkn,mk->mn", Ja, ra) + eps2 * (Xa - xc)
+        g = np.einsum("mkn,mk->mn", Ja, ra) + eps2 * (Xa - XA[act])
         fix = ((Xa <= lb) & (g > 0)) | ((Xa >= ub) & (g < 0))
         pg = np.where(fix, 0.0, g)
         conv = np.abs(pg).max(1) <= gtol
@@ -67,7 +79,7 @@ def project(problem, X0, C, eps=1e-3, maxit=100, gtol=1e-14, ftol=1e-12,
         H[:, diag, diag] += fix
         dx = -np.linalg.solve(H, pg[..., None])[..., 0]
         Xn = np.clip(Xa + dx, lb, ub)
-        rn, Jn, fn = evaluate(Xn, C[act])
+        rn, Jn, fn = evaluate(Xn, C[act], XA[act])
         acc = (fn < fa) & ~conv
         ia = act[acc]
         X[ia], r[ia], J[ia], f[ia] = Xn[acc], rn[acc], Jn[acc], fn[acc]

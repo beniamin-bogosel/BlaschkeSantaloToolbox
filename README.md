@@ -92,6 +92,34 @@ res = bscvt.run(Cubic(), normalize=True)        # normalize: outputs on differen
 `bscvt.FunctionProblem(F, n, lb, ub, jac=None, vectorized=True)` wraps plain
 functions instead. See `examples/custom_problem.py`.
 
+### Bringing your own (possibly expensive) function
+
+If your code computes one sample at a time — e.g. a solver — hand the
+per-sample function to the toolbox:
+
+```python
+import bscvt
+from mycode import f            # f(x) -> (y, J): y of shape (2,), J of shape (2, n)
+
+p = bscvt.UserFunction(f, n=24, lb=-1, ub=1, box=(-0.1, 1.1, -0.1, 1.1), n_jobs=4)
+bscvt.diagnose(p)               # timing, output shapes, Jacobian check, smoothness
+res = bscvt.run(p, M0=20, nref=3)
+print(p.summary())              # evaluations, batches, cache hits, failures
+```
+
+The toolbox evaluates batches of samples (in `n_jobs` local processes),
+caches results, and treats a failed evaluation (an exception or a non-finite
+output) as a rejected sample. Contract: `f` is called with `x` inside the
+box only, is deterministic, and is defined at module level (picklable) when
+`n_jobs > 1`; `jac=False` if `f` returns only `y` (central differences are
+then used). Two lessons from the examples: if your quantities are invariant
+under a transformation of the parameters (scaling, translation), compute them
+on normalized data; and prefer smooth quantities — maxima such as the
+diameter or the inradius make F only piecewise smooth, which slows the
+optimization down considerably. Examples: `examples/user_apw/` (area,
+perimeter, moment of inertia of convex polygons) and `examples/user_adr/`
+(area, diameter, inradius, a hard non-smooth case).
+
 Things to know:
 
 * **Bounding box.** The Voronoi cells are clipped to a box D ⊃ F(X). If not
@@ -124,6 +152,8 @@ Things to know:
 | `bscvt.lloyd` | Algorithm 1 (Lloyd with projection) |
 | `bscvt.refine` | refinement around samples (spheres) or at Delaunay edge midpoints |
 | `bscvt.multigrid` | Algorithm 3 driver |
+| `bscvt.user` | `UserFunction`: per-sample user function → problem (batches, local process pool, cache, failures) |
+| `bscvt.diagnose` | `diagnose`: checks before a long run (timing, shapes, Jacobian, smoothness) |
 | `bscvt.boundary` | `extract_boundary` (diagram outline from the samples, Section 4.4), `distance_to_curve` |
 | `bscvt.plotting` | `plot_diagram`, `plot_stages`, `plot_boundary` |
 | `bscvt.reference` | optional loader for the original MATLAB results |
@@ -152,6 +182,8 @@ objective no longer decreases at machine precision.
 | `TrDet(d)` | (tr A, det A), A ∈ Sym_d([−1,1]) | d(d+1)/2 | [1], Section 3 | `examples/section3.py`, `examples/algorithm3.py` |
 | `ConvexShapes(n)` | (100 A/P², A²/W), convex sets with two axes of symmetry | n (default 50) | [1], Section 5 | `examples/section5.py` |
 | `FinslerHadwiger()` | (Q/p², 12√3 S/p²) for triangles, Q = Σ(a−b)², p = a+b+c; exact boundary known | 2 | [2] | `examples/finsler_hadwiger.py` |
+| `apw` (user code) | (4πA/P², A²/(2πW)), convex hulls of m points | 2m | — | `examples/user_apw/` |
+| `adr` (user code) | (2r/D, πr²/A), convex hulls of m points; exact boundary known | 2m | [3] | `examples/user_adr/` |
 | `Cubic` (template) | (discriminant, Σ roots²) of t³+at²+bt+c, a,b,c ∈ [−1,1] | 3 | — | `examples/custom_problem.py` |
 
 ## Reproducing Section 3 of the paper
@@ -193,6 +225,8 @@ initializations and the reference tests are skipped.
    M2AN 58(1), 393–420, 2024. [arXiv:2302.00603](https://arxiv.org/abs/2302.00603)
 2. B. Bogosel, *Optimal Finsler–Hadwiger inequalities*, 2025.
    [arXiv:2508.06285](https://arxiv.org/abs/2508.06285)
+3. A. Delyon, A. Henrot, Y. Privat, *The missing (A, D, r) diagram*, Annales
+   de l'Institut Fourier 72(5), 2022. [arXiv:2005.05749](https://arxiv.org/abs/2005.05749)
 
 ## Tests
 
