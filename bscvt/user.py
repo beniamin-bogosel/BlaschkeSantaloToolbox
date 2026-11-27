@@ -27,6 +27,20 @@ Contract for f:
   * identical inputs give identical outputs (results are cached);
   * for n_jobs > 1 it must be picklable: define it at module level (not a
     lambda or a closure) and guard the script with if __name__ == "__main__".
+
+Non-smooth functionals (optional). Quantities such as the inradius, the
+circumradius, the diameter or a multiple eigenvalue are maxima/minima of
+smooth pieces; at the boundary of the diagram many pieces are tied and the
+projections of the algorithms stall (docs/investigations.tex). The user can
+then provide a smoothed version, f(x, s) with a smoothing parameter s
+(e.g. the exponent of power means replacing max/min), and pass
+
+    p = bscvt.UserFunction(f, n, ..., smoothing=200)          # or [50, 200, 800]
+
+The algorithms use f(x, s) (one value per multigrid level, the last one
+repeated); f(x, None) must return the exact values, which are used for the
+final images (Result.Y, Result.boundary()): every reported point is an exact
+point of the diagram, only the optimization used the smoothed map.
 """
 import multiprocessing as mp
 import time
@@ -40,10 +54,10 @@ import numpy as np
 from .problem import Problem
 
 
-def _call(f, x, jac, n):
+def _call(f, x, jac, n, smoothed=False, s=None):
     """Evaluate f at one sample; returns (y, J, error message or None)."""
     try:
-        out = f(x)
+        out = f(x, s) if smoothed else f(x)
         if jac:
             y, J = out
             y = np.asarray(y, float).reshape(2)
@@ -57,8 +71,8 @@ def _call(f, x, jac, n):
         return None, None, f"{type(e).__name__}: {e}"
 
 
-def _call_chunk(f, Xc, jac, n):
-    return [_call(f, x, jac, n) for x in Xc]
+def _call_chunk(f, Xc, jac, n, smoothed=False, s=None):
+    return [_call(f, x, jac, n, smoothed, s) for x in Xc]
 
 
 class UserFunction(Problem):
@@ -76,11 +90,16 @@ class UserFunction(Problem):
       Spawned workers import f by module and name, so f must be defined at
       module level in an importable module (or in the __main__ script,
       guarded by if __name__ == "__main__").
+    smoothing: None (default: f(x)), or a smoothing parameter s, or a list of
+      them (one per multigrid level, the last one repeated): f is then called
+      as f(x, s) and f(x, None) must give the exact values (see the module
+      docstring). set_level(k) selects the value of level k, set_level(None)
+      the exact function (done by bscvt.run after the last level).
     """
 
     def __init__(self, f, n, lb=0.0, ub=1.0, box=None, jac=True, n_jobs=1,
                  cache=True, cache_size=500000, serial_below=None,
-                 name=None, sampler=None, mp_context=None):
+                 name=None, sampler=None, mp_context=None, smoothing=None):
         self.f, self.n, self.lb, self.ub, self.box = f, int(n), lb, ub, box
         self.jac = jac
         self.n_jobs = max(1, int(n_jobs))
@@ -94,6 +113,21 @@ class UserFunction(Problem):
         self.stats = dict(evaluations=0, batches=0, cache_hits=0, failures=0,
                           time_eval=0.0)
         self.failure_log = []
+        self.smoothing = None
+        if smoothing is not None:
+            sched = smoothing if np.ndim(smoothing) > 0 else [smoothing]
+            self.smoothing = [None if v is None else float(v) for v in sched]
+        self.s = self.smoothing[0] if self.smoothing else None
+
+    # -- smoothing (optional) ------------------------------------------------
+    def set_level(self, k):
+        """Smoothing parameter of multigrid level k (None: exact function)."""
+        if self.smoothing is None:
+            return
+        self.s = None if k is None else self.smoothing[min(k, len(self.smoothing) - 1)]
+
+    def _key(self, x):
+        return x.tobytes() if self.smoothing is None else (self.s, x.tobytes())
 
     # -- Problem interface -------------------------------------------------
     def F_and_jac(self, X):
@@ -118,10 +152,10 @@ class UserFunction(Problem):
         J = np.zeros((M, 2, self.n)) if need_jac else None
         todo = []
         for i, x in enumerate(X):
-            hit = self._cache.get(x.tobytes()) if self.cache_on else None
+            hit = self._cache.get(self._key(x)) if self.cache_on else None
             if hit is not None and (hit[1] is not None or not need_jac or not self.jac):
                 self.stats["cache_hits"] += 1
-                self._cache.move_to_end(x.tobytes())
+                self._cache.move_to_end(self._key(x))
                 if hit[0] is not None:
                     Y[i] = hit[0]
                     if need_jac and hit[1] is not None:
@@ -144,21 +178,22 @@ class UserFunction(Problem):
                     if need_jac and Jy is not None:
                         J[i] = Jy
                 if self.cache_on:
-                    self._cache[X[i].tobytes()] = (y, Jy)
+                    self._cache[self._key(X[i])] = (y, Jy)
             while self.cache_on and len(self._cache) > self.cache_size:
                 self._cache.popitem(last=False)
         return Y, J
 
     def _map(self, Xs):
+        sm = (self.smoothing is not None, self.s)
         if self.n_jobs == 1 or len(Xs) < self.serial_below:
-            return [_call(self.f, x, self.jac, self.n) for x in Xs]
+            return [_call(self.f, x, self.jac, self.n, *sm) for x in Xs]
         try:
             if self._pool is None:
                 self._pool = ProcessPoolExecutor(
                     max_workers=self.n_jobs, mp_context=mp.get_context(self.mp_context))
             k = max(1, int(np.ceil(len(Xs) / (4 * self.n_jobs))))
             chunks = [Xs[i:i + k] for i in range(0, len(Xs), k)]
-            futures = [self._pool.submit(_call_chunk, self.f, c, self.jac, self.n)
+            futures = [self._pool.submit(_call_chunk, self.f, c, self.jac, self.n, *sm)
                        for c in chunks]
             out = []
             for fu in futures:
@@ -173,7 +208,7 @@ class UserFunction(Problem):
                           "if __name__ == '__main__'.", RuntimeWarning)
             self.close()
             self.n_jobs = 1
-            return [_call(self.f, x, self.jac, self.n) for x in Xs]
+            return [_call(self.f, x, self.jac, self.n, *sm) for x in Xs]
 
     # -- housekeeping --------------------------------------------------------
     def clear_cache(self):
@@ -230,6 +265,10 @@ class Counted(Problem):
         self.stats["evaluations"] += M
         self.stats["batches"] += 1
         self.stats["simulated_time"] += self.delay * np.ceil(M / self.n_jobs)
+
+    def set_level(self, k):
+        if hasattr(self.base, "set_level"):
+            self.base.set_level(k)
 
     def F(self, X):
         self._count(X)

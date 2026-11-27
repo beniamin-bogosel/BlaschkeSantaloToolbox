@@ -52,6 +52,12 @@ def optimize(problem, X, box, lloyd_iters=50, alg2_iters=1000, m=15,
     return X, info
 
 
+def _set_level(problem, k):
+    """Optional hook: problems with a smoothing schedule (UserFunction)."""
+    if hasattr(problem, "set_level"):
+        problem.set_level(k)
+
+
 def multigrid(problem, X0, nref=3, method="spheres", box=None, nadd=5,
               radius_factor=0.25, delaunay_range=(0.5, 1.5), lloyd_iters=50,
               alg2_iters=1000, recenter_before_refine=True, m=15, verbose=1,
@@ -74,6 +80,7 @@ def multigrid(problem, X0, nref=3, method="spheres", box=None, nadd=5,
         if verbose:
             print(msg, flush=True)
 
+    _set_level(problem, 0)
     X, info = optimize(problem, np.asarray(X0, float), box, lloyd_iters,
                        alg2_iters, m, strategy=strategy, tr_iters=tr_iters)
     stages.append(dict(X=X, M=len(X), refine={}, **info))
@@ -82,6 +89,7 @@ def multigrid(problem, X0, nref=3, method="spheres", box=None, nadd=5,
     for k in range(1, nref + 1):
         t0 = time.perf_counter()
         rinfo = {}
+        _set_level(problem, k)
         if method == "spheres":
             if recenter_before_refine:
                 X, moved = (recenter_batched(problem, X) if eco

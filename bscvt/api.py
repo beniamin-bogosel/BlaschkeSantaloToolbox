@@ -158,6 +158,20 @@ def run(problem, M0=30, nref=3, X0=None, box=None, seed=None, method="spheres",
     for s in stages:
         for k in ("lloyd_history", "alg2_history"):
             s.pop(k, None)
+    if getattr(problem, "smoothing", None) is not None or \
+            getattr(getattr(problem, "base", None), "smoothing", None) is not None:
+        # optimized with a smoothed map: report exact images and energy
+        params["smoothing"] = getattr(problem, "smoothing", None) or problem.base.smoothing
+        problem.set_level(None)
+        X = stages[-1]["X"]
+        stages[-1]["energy_smoothed"] = stages[-1]["energy"]
+        try:
+            stages[-1]["energy"] = float(CVTObjective(problem, len(X), box).energy(X.ravel()))
+        except ValueError:                      # an exact image outside the box
+            stages[-1]["energy"] = float("nan")
+        if verbose:
+            print(f"exact images: E = {stages[-1]['energy']:.6f} "
+                  f"(smoothed map: {stages[-1]['energy_smoothed']:.6f})")
     if verbose:
         print(f"total time {time.perf_counter() - t0:.1f}s")
     return Result(problem, box, stages, X0, params)

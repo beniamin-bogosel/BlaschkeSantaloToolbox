@@ -82,3 +82,48 @@ def test_unpicklable_function_falls_back_to_serial():
     with pytest.warns(RuntimeWarning, match="falling back"):
         Y, _ = p.F_and_jac(X)
     assert np.allclose(Y, np.c_[X.sum(1), X.prod(1)]) and p.n_jobs == 1
+
+
+def f_maxmin(x, s=None):
+    """(min x / max x, mean x / max x); s: exponent of the power means that
+    replace max and min (None: exact). Module level: picklable."""
+    if s is None:
+        mx, mn = x.max(), x.min()
+        gmx = (x == mx).astype(float)
+        gmn = (x == mn).astype(float)
+    else:
+        mx = (x ** s).sum() ** (1 / s)
+        gmx = (x / mx) ** (s - 1)
+        mn = (x ** -s).sum() ** (-1 / s)
+        gmn = (x / mn) ** (-s - 1)
+    y = np.array([mn / mx, x.mean() / mx])
+    J = np.vstack([gmn / mx - mn / mx ** 2 * gmx,
+                   1 / (len(x) * mx) - x.mean() / mx ** 2 * gmx])
+    return y, J
+
+
+def test_smoothing_schedule_and_exact_final_images():
+    n = 6
+    p = bscvt.UserFunction(f_maxmin, n=n, lb=0.1, ub=1.0, box=(0.0, 1.05, 0.1, 1.0),
+                           smoothing=[20, 80])
+    X = np.random.default_rng(5).uniform(0.1, 1, (8, n))
+    assert p.s == 20
+    Y20 = p.F(X)
+    p.set_level(3)                               # beyond the schedule: last value
+    assert p.s == 80
+    p.set_level(None)
+    Yex = p.F(X)
+    assert np.allclose(Yex, [f_maxmin(x)[0] for x in X])
+    assert not np.allclose(Y20, Yex)             # cache keyed by the parameter
+    res = bscvt.run(p, M0=12, nref=1, seed=0, verbose=0, lloyd_iters=5, alg2_iters=30,
+                    strategy="standard")
+    assert p.s is None and res.params["smoothing"] == [20.0, 80.0]
+    assert np.allclose(res.Y, [f_maxmin(x)[0] for x in res.X])
+    assert np.isfinite(res.energy) and "energy_smoothed" in res.stages[-1]
+
+
+def test_no_smoothing_calls_f_with_one_argument():
+    p = bscvt.UserFunction(f_sum_prod, n=3)
+    p.set_level(2)                               # no-op without a schedule
+    Y, _ = p.F_and_jac(np.full((2, 3), 0.5))
+    assert np.allclose(Y, [[1.5, 0.125]] * 2)

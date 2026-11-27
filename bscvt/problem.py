@@ -161,6 +161,10 @@ class ScaledProblem(Problem):
     def sample(self, M, rng=None):
         return self.base.sample(M, rng)
 
+    def set_level(self, k):
+        if hasattr(self.base, "set_level"):
+            self.base.set_level(k)
+
     def to_original(self, Y):
         return np.asarray(Y) * self._size + self._lo
 

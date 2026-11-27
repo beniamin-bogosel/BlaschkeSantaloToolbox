@@ -1,0 +1,392 @@
+\documentclass[11pt]{article}
+\usepackage[margin=2.5cm]{geometry}
+\usepackage{amsmath,amssymb,amsthm}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{xcolor}
+\usepackage{hyperref}
+\usepackage[capitalize]{cleveref}
+
+\newcommand{\R}{\mathbb{R}}
+\newcommand{\conv}{\operatorname{conv}}
+\newtheorem{remark}{Remark}
+\emergencystretch=2em
+
+\title{\texttt{bscvt}: investigations\\
+\large non-smooth functionals (inradius, diameter, \dots)}
+\author{Beniamin Bogosel\\[0.5ex]
+\small developed with Claude (Anthropic)}
+\date{\today}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+Exploratory experiments, kept apart from the working notes until the
+conclusions are settled. Question: what can be done when the map
+$F:X\to\R^2$ is only piecewise smooth, as for the inradius, the circumradius,
+the diameter, the minimal width or a multiple eigenvalue, whose derivatives
+only involve the contact points (the active pieces)? Scripts:
+\texttt{examples/nonsmooth/}; outputs: \texttt{results/nonsmooth/}
+(not tracked). Every experiment is a single run with one seed; the standard
+strategy is known to vary between runs, so differences of a few tens of
+percent are not significant.
+\end{abstract}
+
+\tableofcontents
+
+%======================================================================
+\section{Setting}
+
+Many geometric functionals are maxima or minima of smooth \emph{pieces}:
+the diameter of a polygon is the largest vertex distance, the inradius the
+value of a linear program whose active constraints are the contact edges, a
+multiple eigenvalue the largest of the eigenvalue branches. Then $F$ is
+locally Lipschitz and differentiable except where pieces are tied; at a tie
+the Jacobian returned by the user is the derivative of one piece, i.e.\ one
+generator of the Clarke generalized Jacobian
+$\partial F(x)=\conv\{\lim DF(x_k):x_k\to x\}$ \cite{Clarke83}.
+
+\paragraph{Why it matters here.} The boundary of a Blaschke--Santal\'o
+diagram is made of extremal sets, and extremal sets typically realize the
+non-smooth quantity at many points simultaneously (many contacts with the
+incircle, several diametral pairs, eigenvalue clusters). The kinks of $F$
+are therefore not incidental: they are located precisely where the samples
+have to go.
+
+\paragraph{Test problems.}
+\begin{enumerate}
+\item \emph{Toy problem with an exact image} (\texttt{toy.py}):
+$h\in[0.1,1]^n$, $F(h)=(\min h/\max h,\ \mathrm{mean}\,h/\max h)$, $n=12$.
+Both coordinates are scale invariant (like $2r/D$). The image is the triangle
+$0.1\le a\le1$, $(1+(n-1)a)/n\le b\le(a+n-1)/n$; its upper edge requires
+$n-1$ coordinates tied at the maximum, its lower edge $n-1$ coordinates tied
+at the minimum.
+\item \emph{The $(A,D,r)$ diagram} \cite{DelyonHenrotPrivat} with the user
+code of the working notes: hulls of 12 points, $x=2r/D$, $y=\pi r^2/A$,
+exact boundary known.
+\end{enumerate}
+Quality measures (always computed with the \emph{exact} images): fraction
+of the exact image covered by the region bounded by the extracted boundary,
+Hausdorff and mean distance between extracted and exact boundaries, and, for
+$(A,D,r)$, the gap between the samples and each exact curve in bins of
+width $0.05$ for $0.35\le x\le0.9$ (the global measures are dominated by the
+cusp at $(0,0)$).
+
+%======================================================================
+\section{Diagnosis}
+
+\paragraph{\texttt{diagnose} does not see the problem.} Its smoothness probe
+(deviation from a quadratic along a random segment) reports $10^{-7}$ for
+the exact toy map: random samples are never at ties.
+
+\paragraph{The projections stall at kinks.} Targets $c$ placed $0.005$
+\emph{inside} the toy image (200 targets along each edge, random starting
+points, \texttt{project} = bounded Levenberg--Marquardt):
+
+\begin{center}
+\begin{tabular}{lcccc}
+\toprule
+ & \multicolumn{2}{c}{upper edge} & \multicolumn{2}{c}{lower edge}\\
+Jacobian used by the projection & reached & median residual & reached & median residual\\
+\midrule
+exact (one piece), 100 iterations & 0.01 & $1.2\cdot10^{-2}$ & 0.00 & $2.1\cdot10^{-2}$\\
+exact (one piece), 400 iterations & 0.01 & $1.1\cdot10^{-2}$ & 0.00 & $2.0\cdot10^{-2}$\\
+\bottomrule
+\end{tabular}
+\end{center}
+(``reached'': residual $<10^{-4}$.) The stall is at about half a sample
+spacing and does not improve with more iterations: each Gauss--Newton step
+sees one piece, while reaching the target requires moving all tied
+coordinates together. The same mechanism affects Lloyd's method and the
+refinements (both use projections) and, through the gradient
+$\nabla H=DF^T\nabla G$, Algorithm~2.
+
+%======================================================================
+\section{Remedies tried}
+
+\subsection{Weak Wolfe line search}
+BFGS is known to work well on non-smooth problems provided the line search
+enforces the weak Wolfe conditions (bracketing by doubling and bisection)
+\cite{LewisOverton13}; our Algorithm~2 uses Armijo backtracking. With a weak
+Wolfe search (\texttt{optim\_wolfe.py}) the toy boundary error moves from
+0.0385 to 0.030 (coverage 0.964 $\to$ 0.967): marginal. The line search is not
+the bottleneck.
+
+\subsection{Smoothing with exact re-evaluation}
+Replace maxima/minima by power means,
+$\max_k s_k\approx(\sum_k s_k^p)^{1/p}$,
+$\min_k s_k\approx(\sum_k s_k^{-p})^{-1/p}$. They are homogeneous (the scale
+invariance of the ratios is kept) and their relative bias is at most
+$K^{1/p}-1$ for $K$ pieces, attained when all pieces are tied, i.e.\ at the
+extremal sets. For $(A,D,r)$ (\texttt{adr\_smooth.py}):
+$D_p=(\sum_{i<j}d_{ij}^p)^{1/p}$ and
+$r_p=\max_c(\sum_e s_e(c)^{-p})^{-1/p}$ with $s_e$ the distance from $c$ to
+the line of edge $e$ (concave in $c$: damped Newton); by the envelope theorem
+$\partial r_p/\partial s_e=(r_p/s_e)^{p+1}$, so the gradient spreads over
+all nearly active edges. Cost as for the exact map (1.5\,ms); bias at the
+regular 12-gon: $x$ is $2.1\%$ low for $p=200$, $0.4\%$ for $p=1000$.
+
+The algorithms run on the smoothed map; the final images are recomputed with
+the exact map. Since \emph{every} parameter gives a point of the diagram,
+the reported points are exact; only the distribution of the samples is
+affected by the bias.
+
+\paragraph{Toy} ($n=12$, 30 samples, two refinements by spheres, standard
+strategy):
+\begin{center}
+\begin{tabular}{lrrrrr}
+\toprule
+variant & $M$ & coverage & Hausdorff & mean dist. & evaluations\\
+\midrule
+exact & 927 & 0.964 & 0.0385 & 0.0045 & 2.78\,M\\
+exact + weak Wolfe & 929 & 0.967 & 0.0300 & 0.0040 & 2.70\,M\\
+$p=20$ & 327 & 1.000 & 0.0003 & 0.0002 & 0.73\,M\\
+$p=80$ & 462 & 1.000 & 0.0003 & 0.0002 & 1.01\,M\\
+$p=320$ & 543 & 1.000 & 0.0003 & 0.0002 & 1.25\,M\\
+continuation $p=20,80,320$ & 385 & 0.995 & 0.0343 & 0.0008 & 0.92\,M\\
+\bottomrule
+\end{tabular}
+\end{center}
+With the exact map the samples miss rows along the edges
+(\cref{fig:toy}); with $p=320$ (bias $0.8\%$) the layout is uniform and the
+edges are reached. Caveat: by symmetry the extremal configurations of the
+smoothed toy map are the same ties as for the exact map, so the exact images
+land exactly on the edges even for $p=20$; real shapes need not behave like
+this. Continuation (one $p$ per level) cut the corner $(1,1)$ in this run.
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=\textwidth]{figures/inv_toy_compare.jpg}
+\caption{Toy problem: exact images (top) and images under the map used by
+the optimization (bottom); black: exact image, red: extracted boundary.}
+\label{fig:toy}
+\end{figure}
+
+\paragraph{$(A,D,r)$} (20 samples, two Delaunay refinements, 300 iterations
+of Algorithm~2, 4 processes; three runs at a time, so wall times are
+inflated):
+\begin{center}
+\small
+\begin{tabular}{lrrrcccr}
+\toprule
+variant & $M$ & coverage & Hausd. & gap lower & gap upper & min $x$ & batches\\
+ & & & & mean / max & mean / max & &\\
+\midrule
+exact, standard & 169 & 0.727 & 0.093 & 0.042 / 0.105 & 0.029 / 0.081 & 0.026 & 16\,823\\
+smoothed $p=200$, standard & 195 & 0.682 & 0.326 & 0.029 / 0.043 & 0.016 / 0.060 & 0.064 & 16\,219\\
+smoothed $p=1000$, standard & 197 & 0.677 & 0.288 & 0.035 / 0.053 & 0.017 / 0.060 & 0.176 & 15\,424\\
+\bottomrule
+\end{tabular}
+\end{center}
+Sample spacing $\approx0.023$. In the middle of the diagram smoothing brings
+the samples closer to both curves (mean gap to the lower curve
+$0.042\to0.029$, largest gap $0.105\to0.043$); the smoothed runs lost the
+thin end near the cusp $(0,0)$, which dominates coverage and Hausdorff
+distance (\cref{fig:adr}).
+
+\paragraph{What the parametrization can reach.} Minimizing $y$ at fixed $x$
+directly (SLSQP on the smoothed map, 16 random starts, exact
+re-evaluation, \texttt{reach.py}) shows that hulls of 12 points get close to
+the lower curve, so the gaps above are due to the optimization:
+\begin{center}
+\begin{tabular}{lccccc}
+\toprule
+$x$ & lower curve & best 12-point hull & exact run & $p=200$ & $p=1000$\\
+\midrule
+0.30 & 0.2393 & 0.2410 & 0.2555 & 0.3083 & 0.3788\\
+0.50 & 0.4105 & 0.4161 & 0.4474 & 0.4275 & 0.4431\\
+0.70 & 0.6035 & 0.6196 & 0.6777 & 0.6327 & 0.6146\\
+0.85 & 0.7734 & 0.8000 & 0.8801 & 0.8127 & 0.8258\\
+\bottomrule
+\end{tabular}
+\end{center}
+(columns 4--6: lowest $y$ among the samples with $|x-x_0|<0.02$). The disk
+corner $x>0.93$ is out of reach for 12 points (regular 12-gon:
+$x=0.966$).
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=\textwidth]{figures/inv_adr_compare.jpg}
+\caption{$(A,D,r)$, hulls of 12 points: exact images (top) and images under
+the map used by the optimization (bottom); black: exact curves.}
+\label{fig:adr}
+\end{figure}
+
+\subsection{Exact values with a tie-weighted Jacobian}
+Keep the exact values and return as Jacobian the derivative of the smoothed
+map (weights spread over the nearly tied pieces). The values, hence the
+image, are unbiased; the Jacobian is an approximate element of $\partial F$
+but not the derivative of the values (\texttt{diagnose} reports a relative
+error of 0.22 for $(A,D,r)$, $p=100$).
+
+\begin{center}
+\begin{tabular}{lcccc}
+\toprule
+ & \multicolumn{2}{c}{upper edge} & \multicolumn{2}{c}{lower edge}\\
+toy projection, Jacobian & reached & median & reached & median\\
+\midrule
+tie-weighted, $p=80$ & 1.00 & $5.8\cdot10^{-6}$ & 0.93 & $9.1\cdot10^{-6}$\\
+tie-weighted, $p=320$ & 1.00 & $5.1\cdot10^{-6}$ & 0.71 & $1.1\cdot10^{-5}$\\
+tie-weighted, $p=1000$ & 0.80 & $5.7\cdot10^{-6}$ & 0.34 & $5.8\cdot10^{-3}$\\
+\bottomrule
+\end{tabular}
+\end{center}
+The projections no longer stall. In Algorithm~2 the inconsistent gradient
+makes the line search fail after 4--156 iterations; the economical strategy
+(linear model $y+Jd$, moves accepted by the true energy) does not need a
+consistent gradient:
+
+\begin{center}
+\small
+\begin{tabular}{lrrrrr}
+\toprule
+toy, variant & $M$ & coverage & Hausdorff & mean dist. & batches\\
+\midrule
+tie $p=80$, standard & 539 & 0.996 & 0.0193 & 0.0007 & --\\
+exact, economical & 872 & 0.960 & 0.0299 & 0.0049 & 390\\
+smoothed $p=320$, economical & 645 & 0.991 & 0.0154 & 0.0011 & 390\\
+tie $p=80$, economical & 592 & 0.997 & 0.0072 & 0.0005 & 1\,461\\
+\bottomrule
+\end{tabular}
+
+\medskip
+\begin{tabular}{lrrrcccr}
+\toprule
+$(A,D,r)$, variant & $M$ & coverage & Hausd. & gap lower & gap upper & min $x$ & batches\\
+\midrule
+exact, economical & 203 & 0.679 & 0.159 & 0.041 / 0.086 & 0.033 / 0.077 & 0.042 & 465\\
+tie $p=100$, standard & 194 & 0.688 & 0.217 & 0.029 / 0.049 & 0.021 / 0.043 & 0.108 & 15\,201\\
+tie $p=100$, economical & 196 & 0.747 & 0.099 & 0.029 / 0.058 & 0.024 / 0.083 & 0.023 & 417\\
+\bottomrule
+\end{tabular}
+\end{center}
+For $(A,D,r)$ the tie-weighted Jacobian with the economical strategy gives
+the best coverage, the lowest energy of the runs with exact values (0.12078
+against 0.12083 for the exact standard run and 0.12383 for the exact
+economical run), keeps the thin end, and takes 6 minutes instead of about
+30.
+
+\subsection{Jacobian averaged over random nearby points}
+Black-box alternative (no help from the user): the exact values with the
+Jacobian averaged over $k$ random points within $\delta$ (in the spirit of
+gradient sampling \cite{BurkeLewisOverton05}). Toy projection: reached
+fractions 0.61 / 0.32 (upper / lower; $k=8$, $\delta=0.02$) and 0.70 / 0.57
+($k=24$). Effective, but it costs $k+1$ evaluations per Jacobian: excluded
+for expensive (PDE) functionals.
+
+\subsection{Subgradient (piece) information}
+If the user returns, at each sample, the values and gradients of all nearly
+tied pieces (all near-contact edges, all near-diametral pairs, all
+eigenvalues of a cluster), the projection can use the right local model. In
+the toy both outputs are minima of smooth pieces:
+$a=\min_{i\in I,j\in J}h_i/h_j$ and $b=\min_{j\in J}\mathrm{mean}(h)/h_j$,
+with $I,J$ the indices within a relative tolerance $\tau$ of the minimum and
+of the maximum. Model of output $\ell$: $y_\ell(d)=\min_k(v_k+g_k\cdot d)$.
+Step (\texttt{bundle.py}; trust region $\|d\|_\infty\le\Delta$, box bounds):
+\[
+\min_{d,t}\ \sum_\ell(t_\ell-c_\ell)^2+\mu|d|^2\quad\text{s.t.}\quad
+\begin{cases}
+v_k+g_k\cdot d\ge t_\ell\ \ \forall k & \text{if output $\ell$ must increase},\\
+v_{k^*}+g_{k^*}\cdot d=t_\ell & \text{if it must decrease ($k^*$ active piece)},
+\end{cases}
+\]
+a small convex quadratic program per sample, accepted if the true residual
+decreases. When an output must increase, \emph{all} tied pieces are required
+to increase: exactly what a single-piece Jacobian cannot express.
+
+\begin{center}
+\begin{tabular}{lcccc}
+\toprule
+ & \multicolumn{2}{c}{upper edge} & \multicolumn{2}{c}{lower edge}\\
+toy projection & reached & median & reached & median\\
+\midrule
+pieces, $\tau=0.02$ & 0.98 & $3.6\cdot10^{-12}$ & 1.00 & $4.6\cdot10^{-13}$\\
+pieces, $\tau=0.1$ & 1.00 & $3.0\cdot10^{-14}$ & 1.00 & $1.4\cdot10^{-12}$\\
+\bottomrule
+\end{tabular}
+\end{center}
+Convergence in a handful of iterations (e.g.\ residual $0.5\to3\cdot10^{-6}$
+in 5 steps), with exact values and no bias: the best projection of all the
+variants. (A first run with the default SLSQP tolerance stopped at
+$\sim10^{-4}$: the subproblem must be solved accurately.)
+
+\begin{remark}[Structure of geometric functionals]
+For the toy both outputs are minima of pieces, so the ``increase'' case is
+convex. We expect the same for $(A,D,r)$: $D$ is a maximum of distances,
+and when the incircle of a polygon touches more than three edges the
+inradius should locally be the minimum of the inradii of the triangles
+formed by triples of contact edge lines (the bases of the linear program);
+$2r/D$ and $\pi r^2/A$ would then be local minima of smooth pieces. To be
+checked before building on it. In general a piece interface must say, for
+each output, whether it is a local maximum or minimum of its pieces.
+\end{remark}
+
+\paragraph{Plain subgradient methods.} Steps along an arbitrary element of
+$\partial H$ with diminishing step sizes need $O(\varepsilon^{-2})$
+iterations and have no descent guarantee; with $Mn$ in the thousands they are
+not an option for Algorithm~2. The useful forms of subgradient information
+are the ones above: all active pieces in a local model (bundle/SQP-type
+steps), or the minimum-norm element of their convex hull as a descent
+direction \cite{BurkeLewisOverton05,Kiwiel85}.
+
+%======================================================================
+\section{Toolbox: status and proposals}
+
+\paragraph{Implemented: optional smoothing.}
+\texttt{UserFunction(f, \dots, smoothing=p)} (or a list, one value per
+multigrid level, the last one repeated): the algorithms call $f(x,p)$; after
+the last level \texttt{bscvt.run} switches to $f(x,\texttt{None})$, which
+must return the exact values, so that \texttt{Result.Y},
+\texttt{Result.boundary()} and the final energy use exact images (the
+smoothed energy is kept as \texttt{energy\_smoothed}). The cache is keyed by
+the smoothing parameter. Without \texttt{smoothing} nothing changes (smooth
+functionals keep the existing path). Example: \texttt{adr\_s} in
+\texttt{examples/nonsmooth/adr\_smooth.py}. Recommendation from the
+experiments: a constant $p$ whose worst-case bias $K^{1/p}-1$ is a fraction
+of the final sample spacing.
+
+\paragraph{Proposals (not implemented).}
+\begin{enumerate}
+\item \emph{Piece interface.} $f$ returns, besides $(y,J)$, the values and
+gradients of the nearly active pieces and, per output, whether it is a local
+max or min; the projections (Lloyd, refinements) use the quadratic program
+above, and the economical trust region uses the piecewise-linear model
+$\min_k/\max_k(v_k+g_k\cdot d)$ instead of $y+Jd$. Best results in the toy;
+no extra evaluations; requires the user to expose the pieces.
+\item \emph{Generalized Jacobian flag} (e.g.\ \texttt{jac="generalized"}):
+exact values with a tie-weighted Jacobian; selects the economical strategy
+(the only one that tolerates a Jacobian inconsistent with the values) and
+silences the Jacobian check of \texttt{diagnose}. Cheap for the user and
+already effective on $(A,D,r)$.
+\item \emph{Kink check in \texttt{diagnose}}: probe near samples close to the
+boundary (after a short run) instead of at random parameters.
+\item \emph{Eigenvalues.} The same recipes apply to multiple eigenvalues:
+power means of the eigenvalues of a cluster (smoothing), the derivative of
+the cluster mean (tie-weighted Jacobian), or the derivatives of all
+eigenvalues of the cluster (pieces).
+\end{enumerate}
+
+\paragraph{Side observation.} During this work the full test suite hung
+once (it passes in 9\,s otherwise, and 15 repetitions of the process-pool
+tests did not reproduce it); the Python~3.10 job of the continuous
+integration also hung. Possibly the process pool; not investigated yet.
+
+\begin{thebibliography}{9}
+\bibitem{DelyonHenrotPrivat} A.~Delyon, A.~Henrot, Y.~Privat, \emph{The
+missing $(A,D,r)$ diagram}, Ann.\ Inst.\ Fourier 72(5), 2022;
+arXiv:2005.05749.
+\bibitem{Clarke83} F.~H.~Clarke, \emph{Optimization and Nonsmooth Analysis},
+Wiley, 1983.
+\bibitem{LewisOverton13} A.~S.~Lewis, M.~L.~Overton, \emph{Nonsmooth
+optimization via quasi-Newton methods}, Math.\ Program.\ 141:135--163,
+2013.
+\bibitem{BurkeLewisOverton05} J.~V.~Burke, A.~S.~Lewis, M.~L.~Overton,
+\emph{A robust gradient sampling algorithm for nonsmooth, nonconvex
+optimization}, SIAM J.\ Optim.\ 15(3):751--779, 2005.
+\bibitem{Kiwiel85} K.~C.~Kiwiel, \emph{Methods of Descent for
+Nondifferentiable Optimization}, Lecture Notes in Math.\ 1133, Springer,
+1985.
+\end{thebibliography}
+
+\end{document}
