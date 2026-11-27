@@ -10,7 +10,7 @@ readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
 authors = [{ name = "Beniamin Bogosel" }]
-requires-python = ">=3.10"
+requires-python = ">=3.12"
 dependencies = ["numpy>=1.22", "scipy>=1.8"]
 keywords = ["Blaschke-Santalo diagram", "centroidal Voronoi tessellation",
             "shape optimization", "L-BFGS", "bound-constrained optimization"]
