@@ -107,6 +107,19 @@ res = bscvt.run(p, M0=20, nref=3)
 print(p.summary())              # evaluations, batches, cache hits, failures
 ```
 
+For an expensive `f`, what matters is the number of *batches* (rounds of
+parallel evaluations). `run(..., strategy=...)` chooses between
+
+* `"standard"`: Lloyd with full projections and Algorithm 2 on the exact F —
+  best energies, but thousands of batches per level;
+* `"economical"`: Lloyd with one linearized step per iteration, a trust-region
+  variational CVT on the linear model F(x+d) ≈ F(x) + J d (Voronoi only between
+  two batches) and batched re-centering — about one batch per iteration,
+  9–213× fewer batches on the examples; same quality on the matrix
+  examples, energies 1–3% higher on the strongly nonlinear Section 5 problem;
+* `"auto"` (default): economical if one evaluation takes more than
+  `cost_threshold` (1 ms) per sample.
+
 The toolbox evaluates batches of samples (in `n_jobs` local processes),
 caches results, and treats a failed evaluation (an exception or a non-finite
 output) as a rejected sample. Contract: `f` is called with `x` inside the
@@ -153,6 +166,7 @@ Things to know:
 | `bscvt.refine` | refinement around samples (spheres) or at Delaunay edge midpoints |
 | `bscvt.multigrid` | Algorithm 3 driver |
 | `bscvt.user` | `UserFunction`: per-sample user function → problem (batches, local process pool, cache, failures) |
+| `bscvt.economical` | batch-economical algorithms: linearized Lloyd, trust-region CVT, batched re-centering |
 | `bscvt.diagnose` | `diagnose`: checks before a long run (timing, shapes, Jacobian, smoothness) |
 | `bscvt.boundary` | `extract_boundary` (diagram outline from the samples, Section 4.4), `distance_to_curve` |
 | `bscvt.plotting` | `plot_diagram`, `plot_stages`, `plot_boundary` |

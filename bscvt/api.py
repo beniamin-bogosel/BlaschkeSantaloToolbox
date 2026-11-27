@@ -107,7 +107,8 @@ class Result:
 
 def run(problem, M0=30, nref=3, X0=None, box=None, seed=None, method="spheres",
         nadd=5, radius_factor=0.25, lloyd_iters=50, alg2_iters=1000, m=15,
-        normalize=False, verbose=1):
+        normalize=False, strategy="auto", tr_iters=100, cost_threshold=1e-3,
+        verbose=1):
     """Approximate the diagram F(X) of `problem` (Algorithm 3).
 
     M0 random initial samples (or X0), then nref refinements
@@ -118,6 +119,12 @@ def run(problem, M0=30, nref=3, X0=None, box=None, seed=None, method="spheres",
     normalize: map the box to [0, 1]^2 before computing the CVT (recommended
     when the two outputs have very different scales); the result then holds a
     ScaledProblem, and plots / Result.Y_original use the original coordinates.
+    strategy: "standard" (Lloyd with full projections + Algorithm 2: best
+    energies, many batches of evaluations), "economical" (linearized Lloyd +
+    trust-region linearized CVT + batched re-centering: about one batch per
+    iteration, for expensive F), or "auto": economical if one evaluation of
+    F and DF takes more than cost_threshold seconds per sample (measured on
+    the initial samples).
     """
     t0 = time.perf_counter()
     X0 = problem.sample(M0, seed) if X0 is None else np.asarray(X0, float)
@@ -129,17 +136,25 @@ def run(problem, M0=30, nref=3, X0=None, box=None, seed=None, method="spheres",
             print(f"estimated bounding box: {tuple(round(b, 4) for b in box)}")
     if normalize:
         problem, box = ScaledProblem(problem, box), (0.0, 1.0, 0.0, 1.0)
-    Y0 = problem.F(X0)
+    t_eval = time.perf_counter()
+    Y0, _ = problem.F_and_jac(X0)
+    t_eval = (time.perf_counter() - t_eval) / max(1, len(X0))
+    if strategy == "auto":
+        strategy = "economical" if t_eval > cost_threshold else "standard"
+        if verbose:
+            print(f"{t_eval * 1e3:.3g} ms per evaluation: strategy '{strategy}'")
     if not CVTObjective(problem, len(X0), box).inside(Y0):
         raise ValueError("images of the initial samples are not inside the box "
                          f"{box}; choose a larger box")
     params = dict(M0=len(X0), nref=nref, seed=seed, method=method, nadd=nadd,
-                  normalize=bool(normalize),
+                  normalize=bool(normalize), strategy=strategy, tr_iters=tr_iters,
+                  time_per_eval=t_eval,
                   radius_factor=radius_factor, lloyd_iters=lloyd_iters,
                   alg2_iters=alg2_iters, m=m)
     stages = multigrid(problem, X0, nref=nref, method=method, box=box, nadd=nadd,
                        radius_factor=radius_factor, lloyd_iters=lloyd_iters,
-                       alg2_iters=alg2_iters, m=m, verbose=verbose)
+                       alg2_iters=alg2_iters, m=m, verbose=verbose,
+                       strategy=strategy, tr_iters=tr_iters)
     for s in stages:
         for k in ("lloyd_history", "alg2_history"):
             s.pop(k, None)

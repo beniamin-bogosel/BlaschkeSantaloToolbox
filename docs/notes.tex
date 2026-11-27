@@ -807,9 +807,114 @@ linearized CVT. The failures of the $(A,P,W)$ run (1.2\%) are flat hulls
 reached during projections and are absorbed as designed.
 
 %======================================================================
+\section{Batch-economical algorithms (milestone M3)}\label{sec:m3}
+\texttt{bscvt/economical.py}; \texttt{run(\dots, strategy="economical")}, or
+\texttt{"auto"}: economical if one evaluation of $F$ and $DF$ takes more than
+1\,ms per sample (measured on the initial samples). At the current samples
+$y_i=F(x_i)$, $J_i=DF(x_i)$ are known and $F(x_i+d_i)\approx y_i+J_id_i$;
+the algorithms optimize with this model (Voronoi only) and evaluate $F$ once
+per iteration.
+\begin{itemize}
+\item \emph{Bounded Gauss--Newton step} for all samples at once: minimum-norm
+solution of $J_id_i=r_i$ (damped normal equations on the free variables),
+variables leaving their bounds fixed and the step recomputed (a few passes).
+\item \emph{Linearized Lloyd}: one such step towards the cell centroids per
+Lloyd iteration, within a per-sample step limit; a sample moves only if its
+image gets closer to its centroid (otherwise its limit is halved).
+\item \emph{Trust-region variational CVT}: inner problem
+$\min_d G(y+Jd)$ with $\ell\le x+d\le u$, $\|d_i\|_\infty\le\Delta_i$
+(\texttt{active\_set\_lbfgs}, 100 iterations, Voronoi only); one batch at
+$x+d$; model error ratios $\rho_i=|F(x_i+d_i)-y_i-J_id_i|/|J_id_i|$. The moved
+subset is chosen with the \emph{true} images and the Voronoi energy only: for
+$\tau=\frac12,\frac14,\dots$ move the samples with $\rho_i\le\tau$, alone or
+together with the samples whose true displacement goes downhill
+($\nabla_{y_i}G\cdot(F(x_i+d_i)-y_i)<0$), and keep the subset with the lowest
+energy if it decreases. Radii double for accurate samples ($\rho_i\le\frac14$)
+that used their full radius, and are divided by 2 or 4 for samples not moved.
+\item \emph{Batched re-centering}: for the samples with
+$\max_j|z_j|>0.9$, three SQP rounds (per sample a small LP on the linear
+model: $\min t$, $-t\le z(x+d)\le t$, $J d=y_0-F(x)$, $|d|_\infty\le\delta$,
+one batch per round), then three Gauss--Newton restoration rounds onto
+$F(x)=y_0$; replaced if $|F(x)-y_0|\le10^{-8}$ and $\|z\|_\infty$ decreased.
+On the stage-2 configurations of \cref{sec:exp-alg3-v2} it leaves exactly as
+many samples at the bounds as the sample-by-sample SLSQP (91, 146, 217 vs.\ 91,
+146, 215 for $d=2,3,4$) in 7 batches instead of hundreds of single-sample
+batches.
+\item Projections in the refinement are limited to 6 batches.
+\end{itemize}
+
+\paragraph{Development notes.} A first version accepted the moves of the
+samples with small model error and rejected the whole step if the energy
+increased. On the Section 5 problem (15 samples) it stalled: the linear model
+predicted energy decreases of 160--180 per step while the actual energy
+\emph{increased} by 30--100. The samples on the boundary of the diagram are
+pushed by the energy towards the empty part of the box; $y+Jd$ can leave
+$F(X)$, $F$ cannot (it saturates), so the model is far too optimistic exactly
+there (errors of 2--7 times the predicted displacement). Choosing the moved
+subset with the true images fixed it (Section 5, stage 0: 441.5 after 67
+batches and 416.1 after 182, standard 413.1 after 6552).
+
+\paragraph{Section 3 setting} ($M=200$, the paper's initial samples):
+\begin{center}
+\begin{tabular}{lrrrr}
+\toprule
+$d$ & economical (batches) & standard here (batches) & paper Alg.~2 \\
+\midrule
+2 & 19.2367 (111) & 19.2451 (2662) & 19.2462\\
+3 & 218.2345 (111) & 218.5536 (5216) & 218.4791\\
+4 & 2355.9035 (154) & 2360.2984 (6111) & 2356.1238\\
+\bottomrule
+\end{tabular}
+\end{center}
+(first version of the subset selection; with the downhill subsets the values
+vary within $10^{-4}$ relative, the spread between neighbouring local minima).
+
+\paragraph{Algorithm 3} (\texttt{examples/benchmark\_strategies.py}, $M_0$ and
+refinements as in the previous sections, one process each):
+\begin{center}
+\begin{tabular}{llrrrrl}
+\toprule
+case & strategy & samples & batches & evaluations & wall & quality\\
+\midrule
+$(\tr,\det)$, $d=2$ & standard & 3158 & 14\,275 & 5\,713\,506 & 24\,s & H $=0.02h$, $E=19.17452$\\
+ & economical & 3002 & 648 & 568\,523 & 371\,s & H $=0.02h$, $E=19.17466$\\
+Finsler--Hadwiger & standard & 62 & 5\,453 & 116\,016 & 3\,s & H $=0.94h$\\
+ & economical & 70 & 594 & 27\,032 & 86\,s & H $=2.46h$ (*)\\
+Section 5, $n=50$ & standard & 1541 & 49\,511 & 4\,946\,896 & 191\,s & stage 0: $E=413.26$\\
+ & economical & 969 & 520 & 104\,763 & 327\,s & stage 0: $E=423.97$\\
+$(A,P,W)$, user & standard & 547 & 96\,223 & 1\,379\,643 & 858\,s & \\
+ & economical & 1276 & 451 & 101\,795 & 187\,s & \\
+\bottomrule
+\end{tabular}
+\end{center}
+(*) 41 of the 70 samples are on the exact boundary (36 of 62 for the standard
+run); the larger Hausdorff distance comes from the boundary extraction at the
+cusp $(0,1)$, where the diagram is thinner than the sample spacing.
+
+\paragraph{Observations.}
+\begin{itemize}
+\item 9--213 times fewer batches and 4--45 times fewer evaluations. With a
+solver taking 1\,s per evaluation on 4 cores, the $(A,P,W)$ run would take
+about 7 hours instead of $\approx4$ days (estimated from the evaluations and
+batches).
+\item For cheap $F$ the economical strategy is slower in wall time (inner
+optimizations and subset selection cost more than evaluating $F$); hence the
+automatic choice by measured cost.
+\item Quality: identical on $(\tr,\det)$; on the strongly nonlinear Section~5
+problem the energies are 1--3\% higher at equal stage (more trust-region
+iterations reduce the gap).
+\item The standard strategy itself varies between runs of the $(A,P,W)$
+example (178, 547, 914 final samples for the same seed): the refinement
+depends on which samples end with a full-rank Jacobian, and the long
+nonconvex optimizations amplify rounding differences.
+\end{itemize}
+
+%======================================================================
 \section{Plan: user-supplied, possibly expensive functionals}\label{sec:plan-pde}
-\emph{Status: the interface (\texttt{UserFunction}, \texttt{diagnose}) is
-implemented and tested (\cref{sec:user}); the rest is planned.}
+\emph{Status: the interface (\texttt{UserFunction}, \texttt{diagnose},
+\cref{sec:user}) and the batch-economical algorithms (M3, \cref{sec:m3}) are
+implemented; checkpointing, warm starts, the adaptor for external programs
+and the PDE demonstration (M4) remain.}
 
 \paragraph{Goal.} The user comes with a map $F:X\to\R^2$ and its Jacobian,
 implemented in their own code (for instance a PDE solver computing an

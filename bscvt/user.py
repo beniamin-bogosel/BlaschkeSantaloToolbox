@@ -205,3 +205,39 @@ class UserFunction(Problem):
         return (f"{self.name}: {s['evaluations']} evaluations in {s['batches']} batches "
                 f"({s['time_eval']:.1f}s, {per * 1e3:.2f} ms each incl. overhead), "
                 f"{s['cache_hits']} cache hits, {s['failures']} failures")
+
+
+class Counted(Problem):
+    """Wrap any problem to count batches and evaluations (for benchmarks).
+
+    delay: seconds of artificial cost per evaluated sample, added to the
+    reported time (not slept) to estimate the wall time for an expensive F
+    evaluated with n_jobs parallel workers.
+    """
+
+    def __init__(self, base, delay=0.0, n_jobs=1):
+        self.base = base
+        self.n, self.lb, self.ub, self.box = base.n, base.lb, base.ub, base.box
+        self.name = getattr(base, "name", "problem") + " (counted)"
+        self.delay, self.n_jobs = delay, n_jobs
+        self.stats = dict(evaluations=0, batches=0, simulated_time=0.0)
+        for a in ("to_original", "original_box", "d", "exact_boundary"):
+            if hasattr(base, a):
+                setattr(self, a, getattr(base, a))
+
+    def _count(self, X):
+        M = len(np.atleast_2d(X))
+        self.stats["evaluations"] += M
+        self.stats["batches"] += 1
+        self.stats["simulated_time"] += self.delay * np.ceil(M / self.n_jobs)
+
+    def F(self, X):
+        self._count(X)
+        return self.base.F(X)
+
+    def F_and_jac(self, X):
+        self._count(X)
+        return self.base.F_and_jac(X)
+
+    def sample(self, M, rng=None):
+        return self.base.sample(M, rng)

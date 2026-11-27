@@ -19,7 +19,7 @@ def nearest_neighbor_distance(Y):
 
 
 def refine_spheres(problem, X, nadd=5, factor=0.25, smin=1e-3, rotate=False,
-                   seed=None, outside="project", accept=0.5):
+                   seed=None, outside="project", accept=0.5, proj_maxit=100):
     """Returns (Xnew, info). Xnew contains X followed by the added samples.
 
     outside: what to do with candidates x0 + r W theta that leave X.
@@ -54,7 +54,7 @@ def refine_spheres(problem, X, nadd=5, factor=0.25, smin=1e-3, rotate=False,
         if sel.any():
             Zc = np.clip(Z[sel], lb, ub)
             target = (Y[:, None, :] + r[:, None, None] * dirs)[sel]
-            Zp = project(problem, Zc, target)
+            Zp = project(problem, Zc, target, maxit=proj_maxit)
             dist = np.linalg.norm(problem.F(Zp) - target, axis=1)
             rr = np.broadcast_to(r[:, None], sel.shape)[sel]
             good = dist <= accept * rr
@@ -73,7 +73,7 @@ def delaunay_edges(Y):
     return np.unique(np.sort(E, 1), axis=0)
 
 
-def refine_delaunay(problem, X, lo=0.5, hi=1.5, eps=1e-3, tol=None):
+def refine_delaunay(problem, X, lo=0.5, hi=1.5, eps=1e-3, tol=None, proj_maxit=100):
     """Returns (Xnew, info). Added samples realize the edge midpoints (2.7)."""
     X = np.asarray(X, float)
     Y = problem.F(X)
@@ -84,7 +84,7 @@ def refine_delaunay(problem, X, lo=0.5, hi=1.5, eps=1e-3, tol=None):
     E = E[sel]
     C = 0.5 * (Y[E[:, 0]] + Y[E[:, 1]])
     X0 = 0.5 * (X[E[:, 0]] + X[E[:, 1]])
-    Xm, pinfo = project(problem, X0, C, eps=eps, return_info=True)
+    Xm, pinfo = project(problem, X0, C, eps=eps, maxit=proj_maxit, return_info=True)
     res = pinfo["residual"]
     keep = np.ones(len(Xm), bool) if tol is None else res <= tol
     info = dict(n_edges=len(L), n_selected=int(sel.sum()), n_added=int(keep.sum()),
