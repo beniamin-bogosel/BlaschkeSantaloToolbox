@@ -8,7 +8,8 @@ import numpy as np
 import pytest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "examples", "user_apt"))
-from apt import apt, torsion, torsion_rectangle  # noqa: E402
+from apt import (apt, apt_edges, edge_polygon, edges_from_polygon, torsion,  # noqa: E402
+                 torsion_rectangle, xy_polygon)
 import lightning_torsion  # noqa: E402
 
 needs_freefem = pytest.mark.skipif(
@@ -39,7 +40,7 @@ def fd_gradient(f, V, d):
 
 @pytest.mark.parametrize("V, exact", EXACT)
 def test_lightning_exact_values(V, exact):
-    T, G, err = lightning_torsion.torsion(V)
+    T, G, err = lightning_torsion.torsion(V, tol=1e-9)
     assert abs(T / exact - 1) < 1e-10 and err < 1e-10
     check_invariances(V, T, G, 1e-10)
 
@@ -47,7 +48,7 @@ def test_lightning_exact_values(V, exact):
 @pytest.mark.parametrize("t", [0.1, 0.01])
 def test_lightning_thin_rectangles(t):
     V = np.array([[0, 0], [1, 0], [1, t], [0, t]])
-    T, G, err = lightning_torsion.torsion(V)
+    T, G, err = lightning_torsion.torsion(V, tol=1e-9)
     assert abs(T / torsion_rectangle(1, t) - 1) < 1e-7 and err < 1e-6
     check_invariances(V, T, G, 1e-8)
 
@@ -56,19 +57,21 @@ def test_lightning_thin_rectangles(t):
     np.array([[-1, -0.3], [0.2, -0.9], [0.9, -0.2], [0.7, 0.6], [-0.1, 0.9], [-0.8, 0.4]]),
     np.array([[-0.5, 0], [0.5, 0], [0, 0.05]]),                          # a thin triangle
 ])
-def test_lightning_gradient(V):
-    T, G, err = lightning_torsion.torsion(V)
-    assert err < 1e-6
+@pytest.mark.parametrize("tol, rtol", [(1e-9, 1e-5), (None, 1e-4)])
+def test_lightning_gradient(V, tol, rtol):
+    tol = lightning_torsion.TOL if tol is None else tol
+    T, G, err = lightning_torsion.torsion(V, tol=tol)
+    assert err <= max(tol, 1e-8)
     d = 1e-5 * np.ptp(V, 0).min()
-    Gfd = fd_gradient(lambda W: lightning_torsion.torsion(W)[0], V, d)
-    assert np.abs(G - Gfd).max() < 1e-5 * np.abs(G).max()
+    Gfd = fd_gradient(lambda W: lightning_torsion.torsion(W, tol=tol)[0], V, d)
+    assert np.abs(G - Gfd).max() < rtol * np.abs(G).max()
 
 
 def test_lightning_tiny_edge():
     # a square with a corner cut off by an edge of length ~1e-6
     V = np.array([[0, 0], [1, 0], [1, 1], [1e-6, 1 + 5e-7], [0, 1]])
     V[2:4] -= [0, 5e-7]
-    T, G, err = lightning_torsion.torsion(V)
+    T, G, err = lightning_torsion.torsion(V, tol=1e-9)
     assert err < 1e-8 and abs(T / torsion_rectangle(1, 1) - 1) < 1e-5
     check_invariances(V, T, G, 1e-8)
 
@@ -84,16 +87,17 @@ def test_freefem_exact_values(V, exact):
 @needs_freefem
 def test_solvers_agree():
     V = np.array([[-1, -0.3], [0.2, -0.9], [0.9, -0.2], [0.7, 0.6], [-0.1, 0.9], [-0.8, 0.4]])
-    T1, G1, _ = lightning_torsion.torsion(V)
+    T1, G1, _ = lightning_torsion.torsion(V, tol=1e-9)
     T2, G2, _ = torsion(V)
     assert abs(T2 / T1 - 1) < 1e-4
     assert np.abs(G1 - G2).max() < 1e-3 * np.abs(G1).max()
 
 
-@pytest.mark.parametrize("solver", ["lightning", pytest.param("freefem", marks=needs_freefem)])
-def test_apt_jacobian_and_bounds(solver):
+@pytest.mark.parametrize("solver, tol, rtol", [("lightning", 1e-9, 1e-6), ("lightning", None, 1e-4),
+                                              pytest.param("freefem", None, 1e-6, marks=needs_freefem)])
+def test_apt_jacobian_and_bounds(solver, tol, rtol):
     p = np.random.default_rng(3).uniform(-1, 1, 12)
-    y, J = apt(p, solver=solver)
+    y, J = apt(p, solver=solver, tol=tol)
     assert 0 < y[0] <= 1 and 0 < y[1] <= 1
     assert 1 / 3 <= y[1] / (2 * y[0]) <= 2 / 3                 # Polya / Makai
     d = 1e-6
@@ -101,5 +105,49 @@ def test_apt_jacobian_and_bounds(solver):
     for k in range(len(p)):
         e = np.zeros_like(p)
         e[k] = d
-        Jfd[:, k] = (apt(p + e, solver=solver)[0] - apt(p - e, solver=solver)[0]) / (2 * d)
-    assert np.abs(J - Jfd).max() < 1e-6 * np.abs(J).max()
+        Jfd[:, k] = (apt(p + e, solver=solver, tol=tol)[0] - apt(p - e, solver=solver, tol=tol)[0]) / (2 * d)
+    assert np.abs(J - Jfd).max() < rtol * np.abs(J).max()
+
+
+def test_edge_polygon_convex_and_closed():
+    p = np.random.default_rng(4).uniform(-1, 1, 14)
+    V, C = edge_polygon(p)
+    E = np.roll(V, -1, 0) - V
+    assert len(V) == 8 and np.allclose(E.sum(0), 0)
+    cross = E[:, 0] * np.roll(E[:, 1], -1) - E[:, 1] * np.roll(E[:, 0], -1)
+    assert np.all(cross > 0)                                   # strictly convex, ccw
+    d = 1e-7                                                   # C = dV/dv (linear map)
+    for i in range(7):
+        q = p.copy()
+        q[2 * i] += d
+        Vq, _ = edge_polygon(q)
+        assert np.allclose((Vq - V)[:, 0] / d, C[:, i], atol=1e-6)
+
+
+@pytest.mark.parametrize("tol, rtol", [(1e-9, 1e-6), (None, 1e-4)])
+def test_apt_edges_jacobian_and_roundtrip(tol, rtol):
+    p = np.random.default_rng(5).uniform(-1, 1, 10)
+    y, J = apt_edges(p, tol=tol)
+    d = 1e-6
+    Jfd = np.array([(apt_edges(p + d * e, tol=tol)[0] - apt_edges(p - d * e, tol=tol)[0]) / (2 * d)
+                    for e in np.eye(len(p))]).T
+    assert np.abs(J - Jfd).max() < rtol * np.abs(J).max()
+    V = np.array([[-1, -0.3], [0.2, -0.9], [0.9, -0.2], [0.7, 0.6], [-0.1, 0.9], [-0.8, 0.4]])
+    q = edges_from_polygon(V, 5)                               # exactly 6 edges: no split
+    y1, _ = apt_edges(q)
+    y2, _ = xy_polygon(V / np.ptp(V, 0).max())
+    assert np.allclose(y1, y2, rtol=1e-9)
+
+
+@pytest.mark.parametrize("seed", [0, 1])
+def test_lightning_default_tolerance_vs_reference(seed):
+    # default (loose) tolerance against tol=1e-9: the bound is pessimistic,
+    # the true errors are far below it
+    from apt import edge_polygon
+    for V in [edge_polygon(np.random.default_rng(seed).uniform(-1, 1, 2 * n))[0] for n in (5, 11, 23)] + [
+            np.array([[0, 0], [1, 0], [1, 0.01], [0, 0.01]]), np.array([[-0.5, 0], [0.5, 0], [0, 0.03]])]:
+        T, G, err = lightning_torsion.torsion(V)
+        Tr, Gr, _ = lightning_torsion.torsion(V, tol=1e-9)
+        assert err <= lightning_torsion.TOL
+        assert abs(T / Tr - 1) < 1e-6
+        assert np.abs(G - Gr).max() < 1e-5 * np.abs(Gr).max()

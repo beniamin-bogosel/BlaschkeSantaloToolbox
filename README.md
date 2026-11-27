@@ -144,7 +144,9 @@ interchangeable solvers (`run.py --solver lightning|freefem`):
   Vandermonde-with-Arnoldi basis [7]).
   T comes from the coefficients in closed form, the gradient from
   Hadamard's formula, and the maximum principle gives an error estimate.
-  T to ~1e-9 relative (also for thin polygons), 50–100 ms per evaluation.
+  The fit is accepted when the bound is below 1e-4 (true relative errors
+  1e-9–1e-6, also for thin polygons); 10–30 ms for hulls of 12 points,
+  0.1 s for 24-gons. `tol=1e-9` for reference values.
 * **freefem** (`torsion.edp`): [FreeFEM](https://freefem.org) P2 elements, one
   process per evaluation. The mesh of a reference polygon is mapped onto
   each polygon, so it moves smoothly with the vertices, and the gradient is

@@ -985,10 +985,10 @@ $|v|\le\mathrm{width}^2/8$; with $v=|z|^2/4$ instead, thin polygons lose
 digits to cancellation in $w=u-v$.
 \item \emph{Rational approximation.} $u=\mathrm{Re}\,f$,
 $f(z)=\sum_j c_j/(z-p_j)+\text{polynomial}$, the polynomial in the
-Vandermonde-with-Arnoldi basis \cite{BrubeckNT21}. Poles: $N=24$ per corner
+Vandermonde-with-Arnoldi basis \cite{BrubeckNT21}. Poles: $N$ per corner
 on the outward bisector at distances
 $\ell\,e^{-4(\sqrt N-\sqrt j)}$, $j=1..N$, $\ell$ the longer adjacent edge
-(from $\sim10^{-7}\ell$ to $\ell$). The real coefficients come from a
+($N=24$: from $\sim10^{-7}\ell$ to $\ell$). The real coefficients come from a
 least-squares fit of $v$ at boundary points clustered at the corners
 (oversampling~3).
 \item \emph{Thin polygons: shadow poles.} Across a narrow part of width
@@ -1011,30 +1011,50 @@ form. $\nabla_VT$ by Hadamard's formula $\oint(\partial_nw)^2\,V\cdot n$
 $\nabla w=\overline{f'(z)}-\nabla v$.
 \item \emph{Error control.} By the maximum principle
 $|T-T_{\mathrm{exact}}|\le A\max_{\partial K}|\mathrm{Re}f-v|$; the residual
-is measured between the sample points. If the estimate exceeds $10^{-7}T$
-the fit is redone with $N=40$ and denser shadow clusters; above $10^{-5}$ the
-evaluation is reported as a failure.
-\item \emph{Checks} (\texttt{tests/test\_apt.py}, run without FreeFEM).
-Relative errors of $T$: square $7\cdot10^{-15}$, equilateral triangle
+is measured between the sample points and the bound $A\cdot\text{residual}/T$
+is returned. First version (used for the runs below): $N=24$, refit with
+$N=40$ above $10^{-7}$. Current default: fits with $N=8,16,40$ (shadow
+clusters of 10, 16, 24 poles) tried in this order until the bound is below
+$10^{-4}$, the accuracy of a typical FEM computation; above $10^{-4}$ the
+evaluation fails. The bound is pessimistic: against fits with $N=40$, at
+$N=8$ it reads $10^{-5}$--$3\cdot10^{-4}$ while the true relative error of
+$T$ is $10^{-9}$--$7\cdot10^{-7}$ and that of the gradient $\le2\cdot10^{-6}$
+(hulls of 12 points, random 12- and 24-gons, an elongated 24-gon, a
+$1\times0.01$ rectangle, an isosceles triangle of height 0.03):
+\begin{center}
+\begin{tabular}{lcccc}
+poles per corner $N$ & 6 & 8 & 12 & 24\\\hline
+max.\ relative error of $T$ & $2\cdot10^{-6}$ & $7\cdot10^{-7}$ & $3\cdot10^{-7}$ & $3\cdot10^{-9}$\\
+max.\ relative error of $\nabla T$ & $2\cdot10^{-5}$ & $2\cdot10^{-6}$ & $3\cdot10^{-7}$ & $4\cdot10^{-9}$\\
+time, random 24-gon & 0.07\,s & 0.10\,s & 0.20\,s & 0.93\,s
+\end{tabular}
+\end{center}
+\texttt{tol=1e-9} gives the reference values of the checks below.
+\item \emph{Checks} (\texttt{tests/test\_apt.py}, run without FreeFEM;
+\texttt{tol=1e-9}). Relative errors of $T$: square $7\cdot10^{-15}$, equilateral triangle
 $2\cdot10^{-14}$, rectangles $1\times t$ for $t=0.1,0.01,0.003,0.001$:
 $4\cdot10^{-13}$, $7\cdot10^{-14}$, $10^{-10}$, $2\cdot10^{-11}$; error
 estimates for isosceles triangles of heights $0.1$ to $0.003$:
 $\le2\cdot10^{-8}$; a square with an edge of length $10^{-6}$:
 $7\cdot10^{-12}$. Gradient against central differences: $10^{-10}$ to
 $10^{-8}$ ($10^{-5}$ for the triangle of height 0.003, limited by the
-differences); dilation identity to $10^{-9}$ or better.
-\item \emph{Cost} (one thread): hulls of 12 random points 85\,ms median;
-hulls squeezed by a factor 10 or 100: 0.15--0.4\,s median, 1.4\,s at
-most. The 50-vertex stadiums of the reference curves take 10--14\,s each
+differences); dilation identity to $10^{-9}$ or better. With the default
+tolerance: within $10^{-6}$ ($T$) and $10^{-5}$ ($\nabla T$) of the
+reference, gradient against central differences $<10^{-4}$.
+\item \emph{Cost} (one thread). First version: hulls of 12 random points
+85\,ms median; hulls squeezed by a factor 10 or 100: 0.15--0.4\,s median,
+1.4\,s at most. Default tolerance: hulls of 12 points 13\,ms; polygons with
+12, 24, 36 edges 0.03, 0.10, 0.22\,s (48 edges: 0.5\,s elongated, random
+ones 2\,s median with outliers up to 28\,s). The 50-vertex stadiums of the reference curves take 10--14\,s each
 (1200 corner poles); they are cached.
 \end{itemize}
-Compared with FreeFEM: no external program and no file protocol, $10^4$
-times more accurate, faster on typical hulls, an a posteriori error bound,
+Compared with FreeFEM: no external program and no file protocol, more
+accurate (true errors $10^{-9}$--$10^{-6}$ against $\sim10^{-5}$) and faster, an a posteriori error bound,
 and thin polygons are not a special case. On the other hand the cost grows
 like $k^3$ with the number $k$ of vertices ($\sim k$ poles per corner times
 $k$ corners in a dense least-squares problem), the method is specific to
 polygons and to the Laplacian, and the derivative is that of the exact $T$
-(consistent with the computed $T$ to its accuracy, $\sim10^{-9}$) rather
+(consistent with the computed $T$ to its accuracy) rather
 than the exact derivative of a discrete $T$.
 
 \paragraph{A toolbox fix found on the way.} \texttt{UserFunction} evaluated
@@ -1163,6 +1183,27 @@ hulls ($m=12$ red, $m=24$ blue) for the slopes of the stadium curve at
 $x=0.3,\dots,0.9$, the level-2 samples (grey) and the stadiums (purple); right:
 the optimal shapes and their numbers of hull vertices.}\label{fig:user-apt-check}
 \end{figure}
+
+\paragraph{Edge-vector parametrization (prototype).} To avoid inactive
+parameters: $p=(v_1,\dots,v_n)\in[-1,1]^{2n}$, closing vector
+$v_0=-\sum v_i$, the $n+1$ vectors sorted by angle and laid end to end form
+a convex polygon with $n+1$ edges (\texttt{apt.apt\_edges}; no symmetry
+assumed, box constraints, every parameter is an edge). Jacobian against
+central differences $1.0\cdot10^{-8}$ (\texttt{diagnose}, 11 vectors);
+deviation from a quadratic along a random segment $1.5\cdot10^{-5}$, against
+$3\cdot10^{-4}$ for hulls of 12 points. The map is not differentiable where
+two edge vectors with the same direction pass each other: the two edges swap,
+the polygon gains the outer triangle on either side, and $A$, $T$ have a
+$|\delta|$ kink in the angle $\delta$ between them ($P=\sum|v_i|$ is smooth);
+measured one-sided slopes of $(x,y)$: $(0.035,0.036)$ and $(-0.14,-0.11)$ per
+radian. Likewise where an edge vector vanishes. A support-function check
+with 12 and 24 edges (\texttt{edges\_check.py}) was stopped before the
+results: with the first-version solver ($N=24$) the evaluations cost
+0.3--1\,s (12 edges) and 2--3\,s (24 edges), all polygons having all their
+vertices; this motivated the loose default tolerance above (0.03\,s and
+0.1\,s). A smooth alternative with fixed edge directions $\theta_i=2\pi i/N$
+and lengths as parameters (closure by a smooth correction) would avoid the
+kinks but restrict the edge directions.
 
 \paragraph{Reproducibility of runs: a native-backend fix.} Repeating a
 short \texttt{TrDet(2)} run with the same seed in fresh processes gave

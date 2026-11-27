@@ -15,8 +15,9 @@ Parametrization: K = convex hull of m points in [-1, 1]^2 (as in
 examples/user_apw), parameters p in [-1, 1]^(2m). A and P are computed
 exactly from the hull vertices; T and its derivatives with respect to the
 hull vertices come from
-  - lightning_torsion.py (solver="lightning"): rational approximation, T to ~1e-9
-    relative and Hadamard's formula for the derivative, 10-100 ms;
+  - lightning_torsion.py (solver="lightning"): rational approximation with
+    an a posteriori error bound (accepted below 1e-4; true relative error
+    of T 1e-9..1e-6) and Hadamard's formula for the derivative, 10-100 ms;
   - torsion.edp (solver="freefem"): P2 finite elements on a mesh of the
     polygon that moves smoothly with the vertices; the derivative is the
     exact derivative of the discrete T, T to ~1e-5, 0.1-0.3 s.
@@ -84,10 +85,32 @@ def polygon_AP(V):
     return A, L.sum(), gA, np.roll(u, 1, 0) - u
 
 
-LIGHTNING_MAX_ERR = 1e-5      # error estimate above which an evaluation fails
+LIGHTNING_MAX_ERR = 1e-4      # error bound above which an evaluation fails
 
 
-def apt(p, solver="lightning", h=H):
+def xy_polygon(V, solver="lightning", h=H, tol=None):
+    """(x, y) = (4 pi A/P^2, 8 pi T/A^2) of the convex polygon V (k, 2)
+    (counter-clockwise, size ~1) and the gradients (2, k, 2) with respect to
+    its vertices. tol: error bound of the lightning solver (default
+    lightning_torsion.TOL)."""
+    A, P, gA, gP = polygon_AP(V)
+    if A <= 1e-6:
+        raise ValueError("degenerate (flat) polygon")
+    if solver == "lightning":
+        T, gT, err = lightning_torsion.torsion(V, tol=lightning_torsion.TOL if tol is None else tol)
+        if not err <= max(LIGHTNING_MAX_ERR, tol or 0):
+            raise RuntimeError(f"lightning: error estimate {err:.1e}")
+    elif solver == "freefem":
+        T, gT, _ = torsion(V, h)
+    else:
+        raise ValueError(f"unknown solver {solver!r}")
+    y = np.array([4 * np.pi * A / P ** 2, 8 * np.pi * T / A ** 2])
+    G = np.stack([4 * np.pi * (gA / P ** 2 - 2 * A / P ** 3 * gP),
+                  8 * np.pi * (gT / A ** 2 - 2 * T / A ** 3 * gA)])
+    return y, G
+
+
+def apt(p, solver="lightning", h=H, tol=None):
     """The function handed to the toolbox: (x, y) = (4 pi A/P^2, 8 pi T/A^2)
     and its Jacobian (2, 2m) for the convex hull of the points p.reshape(m, 2).
     solver: "lightning" or "freefem" (h: its mesh size)."""
@@ -96,27 +119,70 @@ def apt(p, solver="lightning", h=H):
     if s <= 1e-12:
         raise ValueError("all points coincide")
     Q = (P_ - P_.mean(0)) / s
-    hull = ConvexHull(Q)
-    idx = hull.vertices                          # counter-clockwise
-    V = Q[idx]
-    A, P, gA, gP = polygon_AP(V)
-    if A <= 1e-6:
-        raise ValueError("degenerate (flat) convex hull")
-    if solver == "lightning":
-        T, gT, err = lightning_torsion.torsion(V)
-        if not err <= LIGHTNING_MAX_ERR:
-            raise RuntimeError(f"lightning: error estimate {err:.1e}")
-    elif solver == "freefem":
-        T, gT, _ = torsion(V, h)
-    else:
-        raise ValueError(f"unknown solver {solver!r}")
-    x = 4 * np.pi * A / P ** 2
-    y = 8 * np.pi * T / A ** 2
-    Jx = np.zeros_like(Q)
-    Jy = np.zeros_like(Q)
-    Jx[idx] = 4 * np.pi * (gA / P ** 2 - 2 * A / P ** 3 * gP)
-    Jy[idx] = 8 * np.pi * (gT / A ** 2 - 2 * T / A ** 3 * gA)
-    return np.array([x, y]), np.vstack([Jx.ravel(), Jy.ravel()]) / s
+    idx = ConvexHull(Q).vertices                 # counter-clockwise
+    y, G = xy_polygon(Q[idx], solver, h, tol)
+    J = np.zeros((2,) + Q.shape)
+    J[:, idx] = G
+    return y, J.reshape(2, -1) / s
+
+
+# ---------------------------------------------------------------------------
+# Edge-vector parametrization: p = (v_1, ..., v_n) in [-1, 1]^(2n), closing
+# vector v_0 = -sum v_i; the n + 1 vectors sorted by angle, laid end to end,
+# form a convex polygon (every parameter is an edge: no inactive parameters,
+# no symmetry assumed, box constraints). F is continuous; it is not
+# differentiable where two edge vectors are parallel with the same direction
+# (the order of the two edges swaps: A and T have a |angle| kink) or an edge
+# vector vanishes; P = sum |v_i| is smooth.
+
+def edge_polygon(p, tol=1e-12):
+    """Vertices (k, 2), counter-clockwise, of the polygon of the edge vectors
+    p.reshape(n, 2) and the closing vector, and C (k, n) with
+    dV_k / dv_i = C[k, i] * identity. Zero vectors are dropped."""
+    E = np.asarray(p, float).reshape(-1, 2)
+    n = len(E)
+    E = np.vstack([E, -E.sum(0)])                # index n: the closing vector
+    L = np.linalg.norm(E, axis=1)
+    idx = np.flatnonzero(L > tol * max(L.max(), 1e-300))
+    order = idx[np.argsort(np.arctan2(E[idx, 1], E[idx, 0]), kind="stable")]
+    k = len(order)
+    V = np.vstack([np.zeros(2), np.cumsum(E[order], axis=0)[:-1]])
+    CE = np.zeros((k, n + 1))
+    CE[:, order] = np.tril(np.ones((k, k)), -1)  # V_k = sum_{j < k} E[order[j]]
+    return V, CE[:, :n] - CE[:, n:]
+
+
+def apt_edges(p, solver="lightning", h=H, tol=None):
+    """(x, y) and the Jacobian (2, 2n) for the edge-vector parametrization."""
+    V, C = edge_polygon(p)
+    if len(V) < 3:
+        raise ValueError("fewer than 3 edges")
+    s = np.ptp(V, axis=0).max()
+    y, G = xy_polygon((V - V.mean(0)) / s, solver, h, tol)
+    J = np.einsum("ki,akd->aid", C, G)           # (2, n, 2)
+    return y, J.reshape(2, -1) / s
+
+
+def edges_from_polygon(V, n, delta=1e-3):
+    """Parameters (2n,) whose edge polygon is the convex polygon V (k, 2),
+    k <= n + 1, counter-clockwise: the longest edges are split into two
+    halves rotated by +-delta (a slight outward bend) until there are n + 1
+    edges; the longest edge becomes the closing vector, the others are scaled
+    into [-0.9, 0.9]^2."""
+    E = list(np.roll(V, -1, 0) - V)
+    while len(E) < n + 1:
+        i = int(np.argmax([np.hypot(*e) for e in E]))
+        e = E.pop(i)
+        c, s_ = np.cos(delta), np.sin(delta)
+        R = lambda t: np.array([[c, -t * s_], [t * s_, c]])   # noqa: E731
+        E[i:i] = [R(-1) @ e / 2, R(1) @ e / 2]
+    E = np.array(E)
+    if len(E) > n + 1:
+        raise ValueError(f"polygon has {len(E)} > n + 1 = {n + 1} edges")
+    j = int(np.argmax(np.hypot(E[:, 0], E[:, 1])))
+    F = np.delete(E, j, axis=0)
+    F = F / np.abs(F).max() * 0.9
+    return F.ravel()
 
 
 # reference values for tests: torsion of a rectangle a x b (single series,

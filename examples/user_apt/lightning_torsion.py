@@ -13,7 +13,8 @@ Trefethen, 2019)
 the polynomial in the Vandermonde-with-Arnoldi basis (Brubeck, Nakatsukasa &
 Trefethen, 2021). The poles are
   - clustered exponentially at each corner, on the outward bisector, at
-    distances from ~1e-7 to 1 times the longer adjacent edge (tapered);
+    distances l * exp(-4 (sqrt(N) - sqrt(j))), j = 1..N, l the longer
+    adjacent edge (tapered);
   - "shadow" poles for thin polygons: across a narrow part, a corner
     influences the opposite side over the local width l, so a geometric
     cluster of poles is placed outside the edge hit by the inward bisector,
@@ -32,16 +33,22 @@ with composite Gauss quadrature on each edge, graded towards the corners
 
 Error control: by the maximum principle, |T_exact - T| <= A max_boundary
 |Re f - v|. The residual is measured between the sample points and the
-estimate A * residual / T is returned; if it exceeds TOL the fit is redone
-with more poles.
+bound A * residual / T is returned; the fits of LEVELS (8, 16, 40 poles per
+corner) are tried until the bound is below tol (default 1e-4, the accuracy
+of a typical FEM computation).
 
-Typical cost (hull of 12 points): 50-100 ms, thin hulls up to ~0.5 s;
-relative error of T ~1e-9.
+Typical cost with the default tol: 10-30 ms for hulls of 12 points, 0.1 s
+for 24-gons; true relative error of T 1e-9..1e-6.
 """
 import numpy as np
 
-TOL = 1e-7                                   # refit with more poles above this
-LEVELS = [dict(N=24, shadow=(0.05, 50, 16)),
+# Error bound (relative, A * residual / T) at which the fit is accepted;
+# the bound is pessimistic: at N = 8 it reads 1e-5..3e-4 while the true
+# relative error of T is 1e-9..7e-7 (gradient <= 2e-6) on hulls, 12- and
+# 24-gons, thin rectangles and triangles. Pass tol=1e-9 for reference values.
+TOL = 1e-4
+LEVELS = [dict(N=8, shadow=(0.05, 50, 10)),     # fits tried in this order
+          dict(N=16, shadow=(0.05, 50, 16)),
           dict(N=40, shadow=(0.02, 100, 24))]
 SIGMA = 4.0                                  # tapering of the corner poles
 SHADOW_RATIO = 0.5                           # thin: local width < ratio * edge
