@@ -27,6 +27,7 @@
 #include <algorithm>
 #include <cmath>
 #include <mutex>
+#include <array>
 #include <vector>
 
 using namespace GEO;
@@ -83,6 +84,27 @@ inline void circumcenter(const double* a, const double* b, const double* c,
     out[1] = a[1] + (bx * c2 - cx * b2) / d;
 }
 
+// Circumcenter of the triangle (v0, v1, v2) of the point array P, computed
+// with the vertices in increasing index order, so that the result does not
+// depend on how the triangulation stores the triangle (bitwise reproducible
+// results: Geogram's vertex order and triangle numbering may differ between
+// runs).
+inline void circumcenter_sorted(const double* P, const signed_index_t* v,
+                                double* out) {
+    signed_index_t a = v[0], b = v[1], c = v[2];
+    if (a > b) std::swap(a, b);
+    if (b > c) std::swap(b, c);
+    if (a > b) std::swap(a, b);
+    circumcenter(P + 2 * a, P + 2 * b, P + 2 * c, out);
+}
+
+// key of a triangle independent of its storage: its sorted vertex indices
+inline std::array<signed_index_t, 3> tri_key(const signed_index_t* v) {
+    std::array<signed_index_t, 3> k = {v[0], v[1], v[2]};
+    std::sort(k.begin(), k.end());
+    return k;
+}
+
 }  // namespace
 
 namespace {
@@ -116,7 +138,7 @@ void compute_sides(index_t n, const double* pts, const double* box,
                 if (PCK::orient_2d(a, b, c) == ZERO) continue;  // flat
                 ++nonflat;
                 double cc[2];
-                circumcenter(a, b, c, cc);
+                circumcenter_sorted(pts, v, cc);
                 unsigned char m = 0;
                 if (cc[0] <= x0 + tol) m |= 1;
                 if (cc[0] >= x1 - tol) m |= 2;
@@ -162,12 +184,14 @@ int cells(index_t n, const double* pts, const double* box, unsigned char* side,
     }
 
     bool missing = false;
-    std::vector<double> poly;
+    std::vector<double> poly, walk;
+    std::vector<std::array<signed_index_t, 3>> keys;
     for (index_t i = 0; i < n; ++i) {
         signed_index_t c0 = v2c[i];
         if (c0 < 0) return -4;                 // vertex not triangulated
         const double yx = P[2 * i], yy = P[2 * i + 1];
-        poly.clear();
+        walk.clear();
+        keys.clear();
         signed_index_t c = c0;
         index_t guard = 0;
         unsigned char need = 0;
@@ -179,13 +203,14 @@ int cells(index_t n, const double* pts, const double* box, unsigned char* side,
             const double* cq = P.data() + 2 * v[2];
             if (PCK::orient_2d(a, b, cq) == ZERO) { open = true; break; }
             double cc[2];
-            circumcenter(a, b, cq, cc);
+            circumcenter_sorted(P.data(), v, cc);
             if (cc[0] <= x0 + tol) need |= 1;
             if (cc[0] >= x1 - tol) need |= 2;
             if (cc[1] <= y0 + tol) need |= 4;
             if (cc[1] >= y1 - tol) need |= 8;
-            poly.push_back(cc[0] - yx);
-            poly.push_back(cc[1] - yy);
+            walk.push_back(cc[0] - yx);
+            walk.push_back(cc[1] - yy);
+            keys.push_back(tri_key(v));
             index_t lv = local_index(T, index_t(c), signed_index_t(i));
             signed_index_t cn = adjacent(T, index_t(c), (lv + 1) % 3);
             if (cn < 0) { open = true; break; }    // unbounded cell
@@ -200,7 +225,17 @@ int cells(index_t n, const double* pts, const double* box, unsigned char* side,
         }
         if (missing) continue;                     // results discarded anyway
 
-        const index_t k = index_t(poly.size() / 2);
+        // start the polygon at the triangle with the smallest key (the walk
+        // direction is fixed by the orientation of the triangles), so that
+        // the sums are evaluated in the same order in every run
+        const index_t k = index_t(walk.size() / 2);
+        const index_t s0 = index_t(std::min_element(keys.begin(), keys.end()) - keys.begin());
+        poly.resize(walk.size());
+        for (index_t j = 0; j < k; ++j) {
+            const index_t jj = (s0 + j) % k;
+            poly[2 * j] = walk[2 * jj];
+            poly[2 * j + 1] = walk[2 * jj + 1];
+        }
         double A = 0, Sx = 0, Sy = 0, Ixx = 0, Iyy = 0;
         for (index_t j = 0; j < k; ++j) {
             const double vx = poly[2 * j], vy = poly[2 * j + 1];

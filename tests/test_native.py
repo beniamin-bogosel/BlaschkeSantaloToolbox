@@ -60,3 +60,22 @@ def test_cache_with_stale_flags_of_wrong_size():
 def test_points_on_the_box_boundary_are_rejected():
     with pytest.raises(ValueError):
         clipped_voronoi(np.array([[0.0, -1.0], [0.5, 0.5]]), BOX)
+
+
+
+def test_bitwise_reproducible_across_processes():
+    # The cells must not depend on how Geogram stores the triangulation
+    # (vertex order in a triangle, triangle numbering), which can change from
+    # one process to the next; otherwise round-off differences are amplified
+    # by the optimization and runs with the same seed give different
+    # diagrams. A short run, repeated in fresh processes, must give the same
+    # bits (with the storage-dependent version: different results each time).
+    import subprocess
+    import sys
+    code = ("import hashlib, numpy as np, bscvt; "
+            "r = bscvt.run(bscvt.TrDet(2), M0=30, nref=1, seed=0, verbose=0, "
+            "method='delaunay', lloyd_iters=20, alg2_iters=100); "
+            "print(hashlib.sha1(np.ascontiguousarray(r.X).tobytes()).hexdigest())")
+    out = {subprocess.run([sys.executable, "-c", code], capture_output=True, text=True,
+                          check=True).stdout.strip() for _ in range(3)}
+    assert len(out) == 1

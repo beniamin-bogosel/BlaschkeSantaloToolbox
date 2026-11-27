@@ -1072,14 +1072,67 @@ Makai line $y=\frac43x$ as they flatten; from the equilateral triangle to the
 disk it passes through the square and the regular $k$-gons.
 \item \emph{Lower boundary.} The extremal samples are elongated polygons
 with rounded ends, i.e.\ polygonal stadiums; the stadium family
-(rectangle with two half disks, computed with 50-gons) lies slightly below
-all samples, which hulls of 12 points cannot reach, and tends to the
-P\'olya line $y=\frac23x$ as it lengthens. Rectangles are not extremal (they
+(rectangle with two half disks, computed with 50-gons) lies below all
+samples and tends to the P\'olya line $y=\frac23x$ as it lengthens. Whether
+hulls of 12 points can come closer to it than the samples do is not
+established by these runs (see the refinement below). Rectangles are not extremal (they
 lie inside the diagram for $x\gtrsim0.3$).
 \item Both runs show these features. These observations suggest candidates for the two boundary curves
 (isosceles triangles and stadiums on the side of the triangle and of the
 P\'olya line); they are not proved here.
 \end{itemize}
+\paragraph{One more level} (\texttt{run.py --nref 2}, lightning, seed 0,
+4 workers): $20\to52\to161$ samples, 35\,411 evaluations in 611 batches,
+1430\,s (82 + 244 + 1070), $TP^2/A^3\in[0.3428,0.6642]$; 19 evaluations
+failed (their cause was not recorded; \texttt{run.py} now saves the failed
+inputs and messages; 2060 evaluations at random perturbations of the final
+boundary samples gave no failure). Levels 0 and 1 of this run differ from
+the run above ($E=0.1326$ vs $0.1360$ at level 0) although the seed is the
+same: see the next paragraph. Results (\cref{fig:user-apt,fig:user-apt-lower}):
+\begin{itemize}
+\item The new samples fill the interior (a regular CVT pattern) and reach
+smaller $x$ (min $TP^2/A^3$: $0.3523\to0.3428$). The upper boundary is
+unchanged.
+\item The lower boundary does not move. Vertical distance from the lower
+part of the convex hull of the images to the stadium curve:
+\begin{center}
+\begin{tabular}{lcccccccc}
+$x$ & 0.2 & 0.3 & 0.4 & 0.5 & 0.6 & 0.7 & 0.8 & 0.9\\\hline
+level 1, $M=53$ & 0.002 & 0.006 & 0.005 & 0.007 & 0.011 & 0.015 & 0.024 & 0.035\\
+level 2, $M=161$ & 0.002 & 0.008 & 0.005 & 0.007 & 0.012 & 0.014 & 0.024 & 0.035\\
+FreeFEM, $M=48$ & 0.003 & 0.004 & 0.004 & 0.006 & 0.006 & 0.016 & 0.024 & 0.035
+\end{tabular}
+\end{center}
+The lower convex hull has 14 vertices at level 2 (9 at level 1): the CVT
+distributes the samples by area, so the boundary gains few of them.
+\item The extracted (non-convex) boundary is irregular on the lower side for
+$0.55\lesssim x\lesssim0.8$: it zigzags between boundary samples at slightly
+different distances from the hull. The shapes there are elongated hulls with
+rounded ends at both levels.
+\item So refinement alone does not tell whether the gap to the stadium
+curve, growing with $x$, is a property of hulls of 12 points or a sampling
+effect (samples not pushed to the boundary). An independent check would be a
+direct computation of the lower boundary for $m=12$, e.g.\ minimizing
+$\langle\nu,F(p)\rangle$ for outward normals $\nu$ of the lower side,
+started from the boundary samples.
+\end{itemize}
+
+\paragraph{Reproducibility of runs: a native-backend fix.} Repeating a
+short \texttt{TrDet(2)} run with the same seed in fresh processes gave
+different samples each time with the native (Geogram) backend and identical
+ones with the Python backend; the user functions are bitwise reproducible
+(checked for the torsion: in-process, in the worker pool and across
+processes). Cause: the cell integrals depended on how Geogram stores the
+triangulation (the vertex order of a triangle in the circumcenter formula,
+the triangle at which the walk around a cell starts, hence the order of the
+sums), which can differ between processes; round-off differences are then
+amplified by the optimization. The circumcenters are now computed with the
+vertices in increasing index order and each cell's sums start at the
+triangle with the smallest sorted vertex triple. The same short run now
+gives the same bits in every process (test
+\texttt{test\_bitwise\_reproducible\_across\_processes}, which fails with the
+old code). The level-2 run above was made before the fix.
+
 With FreeFEM about half of an evaluation is process start-up and meshing;
 a persistent FreeFEM process per worker (polygons through a pipe) would
 save most of it. The lightning solver avoids the question: it runs in the
@@ -1088,10 +1141,20 @@ worker process.
 \begin{figure}[ht]
 \centering
 \includegraphics[width=\textwidth]{figures/user_apt.jpg}
-\caption{$(A,P,T)$ for hulls of 12 points, 53 samples, lightning solver. Left: images,
+\caption{$(A,P,T)$ for hulls of 12 points, 161 samples (two refinement
+levels), lightning solver. Left: images,
 extracted boundary (red), bounds (dotted) and the families of rectangles
 (grey), isosceles triangles (green), stadiums (purple), regular $k$-gons
 (dots). Right: the shapes drawn at their images.}\label{fig:user-apt}
+\end{figure}
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=\textwidth]{figures/user_apt_lower.jpg}
+\caption{Lower side of the $(A,P,T)$ diagram, $0.45\le x\le0.92$, after one
+(left) and two (right) refinement levels: samples and their shapes,
+extracted boundary (red), convex hull of the images (dashed), stadiums
+(purple).}\label{fig:user-apt-lower}
 \end{figure}
 
 %======================================================================

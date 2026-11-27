@@ -126,7 +126,7 @@ def main():
     global SOLVER
     SOLVER = args.solver
     os.makedirs(args.out, exist_ok=True)
-    tag = os.path.join(args.out, f"apt_m{args.m}_{args.solver}")
+    tag = os.path.join(args.out, f"apt_m{args.m}_{args.solver}_r{args.nref}")
 
     # 1. the user's function as a toolbox problem
     p = bscvt.UserFunction(functools.partial(apt, solver=args.solver), n=2 * args.m, lb=-1.0, ub=1.0,
@@ -144,6 +144,13 @@ def main():
         print(p.summary())
         print(f"wall time {time.perf_counter() - t0:.0f} s")
         res.save(tag)
+        if p.failure_log:                           # keep the failed inputs for inspection
+            import collections
+            msgs = [str(e) for _, e in p.failure_log]
+            np.savez(tag + "_failures.npz", X=np.array([x for x, _ in p.failure_log]),
+                     messages=np.array(msgs))
+            for m, c in collections.Counter(msg.split("\n")[0][:80] for msg in msgs).most_common():
+                print(f"  failure x{c}: {m}")
     Y = res.Y
     ratio = Y[:, 1] / (2 * Y[:, 0])                 # T P^2 / A^3
     print(f"T P^2/A^3 over the samples: [{ratio.min():.4f}, {ratio.max():.4f}] "
