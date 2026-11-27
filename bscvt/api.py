@@ -22,6 +22,7 @@ class Result:
     def __init__(self, problem, box, stages, X0=None, params=None):
         self.problem, self.box, self.stages = problem, tuple(box), stages
         self.X0, self.params = X0, params or {}
+        self._Y = None                      # final images read by load()
 
     @property
     def X(self):
@@ -30,7 +31,10 @@ class Result:
 
     @property
     def Y(self):
-        """Final images F(X) (M, 2)."""
+        """Final images F(X) (M, 2) (stored in saved results: loading a run
+        does not re-evaluate F)."""
+        if self._Y is not None and len(self._Y) == len(self.X):
+            return self._Y
         return self.problem.F(self.X)
 
     @property
@@ -60,7 +64,8 @@ class Result:
         (bscvt.boundary.extract_boundary). original: in the coordinates of
         the original problem when the run was normalized."""
         from .boundary import extract_boundary
-        Y = self.problem.F(self.stages[stage]["X"])
+        last = stage in (-1, len(self.stages) - 1)
+        Y = self.Y if last else self.problem.F(self.stages[stage]["X"])
         if original and hasattr(self.problem, "to_original"):
             Y = self.problem.to_original(Y)
         return extract_boundary(Y, alpha=alpha, **kw)
@@ -77,8 +82,10 @@ class Result:
         return plot_diagram(self.problem, self.stages[stage]["X"], self.box, ax=ax, **kw)
 
     def save(self, path):
-        """Write path.npz (samples of all stages) and path.json (metadata)."""
+        """Write path.npz (samples of all stages, final images) and
+        path.json (metadata)."""
         arrays = {f"X{k}": s["X"] for k, s in enumerate(self.stages)}
+        arrays["Y"] = self.Y
         if self.X0 is not None:
             arrays["X0"] = self.X0
         np.savez_compressed(f"{path}.npz", box=np.array(self.box), **arrays)
@@ -102,7 +109,10 @@ class Result:
             st["X"] = dat[f"X{k}"]
             stages.append(st)
         X0 = dat["X0"] if "X0" in dat.files else None
-        return cls(problem, tuple(dat["box"]), stages, X0, meta.get("params"))
+        res = cls(problem, tuple(dat["box"]), stages, X0, meta.get("params"))
+        if "Y" in dat.files:
+            res._Y = dat["Y"]
+        return res
 
 
 def run(problem, M0=30, nref=3, X0=None, box=None, seed=None, method="spheres",

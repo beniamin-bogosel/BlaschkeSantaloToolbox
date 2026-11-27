@@ -81,6 +81,10 @@ def test_run_save_load(tmp_path):
     assert np.array_equal(r2.X, res.X) and r2.box == res.box
     assert r2.energy == pytest.approx(res.energy)
     assert len(res.boundary_samples()) > 0
+    # the final images are stored: no evaluation of F after loading
+    r3 = Result.load(tmp_path / "r", None)
+    assert np.allclose(r3.Y, res.Y)
+    assert r3.boundary().loops
 
 
 def test_run_rejects_too_small_box():

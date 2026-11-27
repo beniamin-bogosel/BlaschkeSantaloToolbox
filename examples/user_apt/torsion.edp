@@ -1,0 +1,85 @@
+// Torsional rigidity of a convex polygon and its derivatives (FreeFEM).
+//
+//   -Delta w = 1 in Omega,  w = 0 on the boundary,   T = int_Omega w.
+//
+// Usage:  FreeFem++ -nw -ns -v 0 torsion.edp -in poly.txt -out out.txt
+//   poly.txt : k h, then the k vertices (counter-clockwise), one per line;
+//              h = mesh size of the reference polygon (radius 1)
+//   out.txt  : T nt (number of triangles), then k lines dT/dx_i dT/dy_i
+//
+// Mesh. A reference mesh of the regular k-gon (with the rays from the centre
+// to the vertices as internal edges) is mapped onto the polygon, affinely on
+// each sector (c, V_i, V_{i+1}), c = mean of the vertices. For a fixed number
+// of vertices the mesh topology does not change and the nodes move smoothly
+// with the vertices, so the discrete T is a smooth function of the vertices
+// (no remeshing noise).
+//
+// Derivatives. Moving vertex j moves the mesh nodes with the P1 field
+//   V_j = lam_j + (1 - sum_i lam_i) / k
+// (lam_j: barycentric coordinate of V_j in its two sectors; the second term
+// is the motion of the centre c). By the envelope theorem the derivative of
+// the discrete T along a mesh motion V is exactly
+//   dT = int (2w - |grad w|^2) div V + 2 grad w . (DV grad w)
+// (volume form of the shape derivative), so the returned gradient is the
+// exact derivative of the discrete T.
+include "getARGV.idp"
+string fin = getARGV("-in", "poly.txt");
+string fout = getARGV("-out", "out.txt");
+ifstream f(fin);
+int k; real h; f >> k; f >> h;
+real[int] X(k), Y(k);
+for (int i = 0; i < k; i++) { f >> X[i]; f >> Y[i]; }
+real cx = X.sum / k, cy = Y.sum / k;
+
+// reference regular k-gon of radius 1, rays to the vertices as internal edges
+real[int] RX(k), RY(k);
+for (int i = 0; i < k; i++) { RX[i] = cos(2*pi*i/k); RY[i] = sin(2*pi*i/k); }
+int ne = max(2, int(ceil(2*sin(pi/k)/h))), nr = max(2, int(ceil(1/h)));
+int[int] nbE(k), nbR(k), labs(k);
+for (int i = 0; i < k; i++) { nbE[i] = ne; nbR[i] = nr; labs[i] = i + 1; }
+border E(t=0, 1; i) { int j = (i + 1) % k; x = RX[i] + t*(RX[j]-RX[i]); y = RY[i] + t*(RY[j]-RY[i]); label = i + 1; }
+border R(t=0, 1; i) { x = t*RX[i]; y = t*RY[i]; label = 0; }
+mesh Tr = buildmesh(E(nbE) + R(nbR));
+
+// barycentric coordinate of the reference vertex R_i in its two sectors
+// (R_{i-1}, R_i) and (R_i, R_{i+1}); a node on a ray belongs to one sector only
+real sn = sin(2*pi/k);
+real ax, ay, bx, by, ex, ey;                // R_{i-1}, R_i, R_{i+1}
+macro setR(i) { int im = (i + k - 1) % k, ip = (i + 1) % k;
+  ax = RX[im]; ay = RY[im]; bx = RX[i]; by = RY[i]; ex = RX[ip]; ey = RY[ip]; } // EOM
+macro lamref() ( (bx*y - by*x >= 0) * (x*ey - y*ex > 0) * (x*ey - y*ex) / sn
+               + (ax*y - ay*x >= 0) * (x*by - y*bx > 0) * (ax*y - ay*x) / sn ) // EOM
+fespace R1(Tr, P1);
+R1 li, S = 0, mx = 0, my = 0;
+for (int i = 0; i < k; i++) {
+  setR(i)
+  li = lamref;
+  S[] += li[];
+  mx[] += X[i] * li[];
+  my[] += Y[i] * li[];
+}
+R1 S0 = 1 - S;                              // barycentric coordinate of c
+mx[] += cx * S0[];
+my[] += cy * S0[];
+mesh Th = movemesh(Tr, [mx, my]);          // same numbering of the nodes
+
+fespace Vh(Th, P2);
+Vh w, v;
+solve P(w, v, solver=UMFPACK) = int2d(Th)(dx(w)*dx(v) + dy(w)*dy(v)) - int2d(Th)(v) + on(labs, w=0);
+real T = int2d(Th)(w);
+ofstream o(fout);
+o.precision(17);
+o << T << " " << Th.nt << endl;
+
+fespace W1(Th, P1);
+W1 lam;
+real[int] c0 = (1.0 / k) * S0[];
+macro e() (2*w - dx(w)^2 - dy(w)^2) // EOM
+for (int j = 0; j < k; j++) {
+  setR(j)
+  li = lamref;
+  lam[] = li[] + c0;
+  real gx = int2d(Th)(e*dx(lam) + 2*dx(w)*(dx(lam)*dx(w) + dy(lam)*dy(w)));
+  real gy = int2d(Th)(e*dy(lam) + 2*dy(w)*(dx(lam)*dx(w) + dy(lam)*dy(w)));
+  o << gx << " " << gy << endl;
+}

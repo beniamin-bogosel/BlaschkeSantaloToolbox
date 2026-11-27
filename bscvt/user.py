@@ -83,7 +83,9 @@ class UserFunction(Problem):
     n_jobs: number of worker processes (1: evaluate in this process).
     cache: memoize results by exact parameter value (cache_size entries).
     serial_below: batches smaller than this are evaluated in this process
-      (avoids the overhead of the pool for single-sample calls).
+      (avoids the overhead of the pool for small batches). Default: 4 n_jobs
+      while evaluations are cheap, 2 once an evaluation is measured to take
+      more than 2 ms (e.g. a PDE solver: every batch is then parallel).
     mp_context: start method of the worker processes; default "spawn"
       (portable, the default on macOS and Windows): fork() from a
       multi-threaded process (numpy/BLAS, native libraries) can deadlock.
@@ -104,7 +106,7 @@ class UserFunction(Problem):
         self.jac = jac
         self.n_jobs = max(1, int(n_jobs))
         self.cache_on, self.cache_size = cache, cache_size
-        self.serial_below = 4 * self.n_jobs if serial_below is None else serial_below
+        self.serial_below = serial_below          # None: chosen from the measured cost
         self.name = name or getattr(f, "__name__", "user function")
         self._sampler = sampler
         self._cache = OrderedDict()
@@ -185,7 +187,7 @@ class UserFunction(Problem):
 
     def _map(self, Xs):
         sm = (self.smoothing is not None, self.s)
-        if self.n_jobs == 1 or len(Xs) < self.serial_below:
+        if self.n_jobs == 1 or len(Xs) < self._serial_threshold():
             return [_call(self.f, x, self.jac, self.n, *sm) for x in Xs]
         try:
             if self._pool is None:
@@ -209,6 +211,17 @@ class UserFunction(Problem):
             self.close()
             self.n_jobs = 1
             return [_call(self.f, x, self.jac, self.n, *sm) for x in Xs]
+
+    def _serial_threshold(self):
+        """Batches smaller than this are evaluated in the calling process.
+        Default: 4 n_jobs for cheap functions (process overhead dominates),
+        2 once one evaluation is measured to cost more than 2 ms."""
+        if self.serial_below is not None:
+            return self.serial_below
+        ev = self.stats["evaluations"]
+        if ev and self.stats["time_eval"] / ev > 2e-3:
+            return 2
+        return 4 * self.n_jobs
 
     # -- housekeeping --------------------------------------------------------
     def clear_cache(self):

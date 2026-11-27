@@ -133,6 +133,16 @@ optimization down considerably. Examples: `examples/user_apw/` (area,
 perimeter, moment of inertia of convex polygons) and `examples/user_adr/`
 (area, diameter, inradius, a hard non-smooth case).
 
+A PDE example: `examples/user_apt/` computes the torsional rigidity
+T = ∫w (−Δw = 1, w = 0 on the boundary) of convex polygons with
+[FreeFEM](https://freefem.org) (P2 elements), called once per evaluation
+through a small file protocol (`torsion.edp`, `apt.py`). The mesh of a
+reference polygon is mapped onto each polygon, so it moves smoothly with the
+vertices (no remeshing noise), and the returned gradient is the exact
+derivative of the discrete T (volume form of the shape derivative). The
+FreeFEM executable is found on the PATH or through the `FREEFEM` variable;
+`tests/test_apt.py` is skipped without FreeFEM.
+
 Things to know:
 
 * **Bounding box.** The Voronoi cells are clipped to a box D ⊃ F(X). If not
@@ -198,6 +208,7 @@ objective no longer decreases at machine precision.
 | `FinslerHadwiger()` | (Q/p², 12√3 S/p²) for triangles, Q = Σ(a−b)², p = a+b+c; exact boundary known | 2 | [2] | `examples/finsler_hadwiger.py` |
 | `apw` (user code) | (4πA/P², A²/(2πW)), convex hulls of m points | 2m | — | `examples/user_apw/` |
 | `adr` (user code) | (2r/D, πr²/A), convex hulls of m points; exact boundary known | 2m | [3] | `examples/user_adr/` |
+| `apt` (user code, FreeFEM) | (4πA/P², 8πT/A²), T torsional rigidity, convex hulls of m points | 2m | [4, 5] | `examples/user_apt/` |
 | `Cubic` (template) | (discriminant, Σ roots²) of t³+at²+bt+c, a,b,c ∈ [−1,1] | 3 | — | `examples/custom_problem.py` |
 
 ## Reproducing Section 3 of the paper
@@ -241,6 +252,10 @@ initializations and the reference tests are skipped.
    [arXiv:2508.06285](https://arxiv.org/abs/2508.06285)
 3. A. Delyon, A. Henrot, Y. Privat, *The missing (A, D, r) diagram*, Annales
    de l'Institut Fourier 72(5), 2022. [arXiv:2005.05749](https://arxiv.org/abs/2005.05749)
+4. G. Pólya, *Two more inequalities between physical and geometrical
+   quantities*, J. Indian Math. Soc. 24, 1960 (T P²/A³ ≥ 1/3 for convex sets).
+5. E. Makai, *On the principal frequency of a convex membrane and related
+   problems*, Czechoslovak Math. J. 9, 1959 (T P²/A³ ≤ 2/3 for convex sets).
 
 ## Tests
 

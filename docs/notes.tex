@@ -910,11 +910,113 @@ nonconvex optimizations amplify rounding differences.
 \end{itemize}
 
 %======================================================================
+\section{A PDE example: area, perimeter and torsional rigidity (M4)}\label{sec:apt}
+\paragraph{The diagram.} For a planar convex body $K$ with area $A$,
+perimeter $P$ and torsional rigidity
+\[
+T(K)=\int_K w,\qquad -\Delta w=1\ \text{in }K,\quad w=0\ \text{on }\partial K,
+\]
+we use the scale-invariant coordinates $x=4\pi A/P^2$, $y=8\pi T/A^2$, both
+$\le1$ (isoperimetric and Saint-Venant inequalities) with equality for the
+disk. For convex sets $\frac13\le TP^2/A^3\le\frac23$ (P\'olya
+\cite{Polya60}, lower bound, asymptotically attained by thinning rectangles;
+Makai \cite{Makai59}, upper bound, thinning triangles), i.e.\
+$\frac23x\le y\le\frac43x$. To our knowledge the full diagram is not known.
+
+\paragraph{User code} (\texttt{examples/user\_apt/}, numpy, scipy and
+FreeFEM). Shapes: convex hulls of $m=12$ points in $[-1,1]^2$ as for
+$(A,P,W)$; $A$, $P$ and their vertex gradients in closed form; $T$ and
+$\nabla_{V}T$ by FreeFEM (\texttt{torsion.edp}), one process per evaluation,
+file protocol (the polygon in, $T$ and $k$ gradient rows out). As in
+\texttt{adr.py} the points are normalized ($Q=(P-\bar P)/s$).
+\begin{itemize}
+\item \emph{Mesh without remeshing noise.} The plan (\cref{sec:plan-pde})
+asked for $x\mapsto F(x)$ smooth. Remeshing each polygon (FreeFEM
+\texttt{buildmesh}) gives accurate values but the mesh changes
+discontinuously: central differences with steps $10^{-4}$ and $10^{-6}$
+disagree with any gradient by $2\%$ and $100\%$. Instead a mesh of the
+regular $k$-gon ($k$ = number of hull vertices), with the rays from the centre
+to the vertices as internal edges, is mapped onto the polygon, affinely on
+each sector $(c,V_i,V_{i+1})$, $c$ = mean of the vertices. For a fixed $k$ the
+topology is fixed and the nodes move smoothly with the vertices.
+\item \emph{Exact discrete derivative.} Moving vertex $V_j$ moves the nodes
+with the P1 field $\theta_j=\lambda_j+(1-\sum_i\lambda_i)/k$ ($\lambda_j$:
+barycentric coordinate of $V_j$ in its two sectors; the second term is the
+motion of $c$). Since $T=\max_u\int(2u-|\nabla u|^2)$ over the discrete
+space, which is transported by the mesh motion, the envelope theorem gives
+the derivative of the \emph{discrete} $T$ exactly:
+\[
+\partial_{V_j}T\cdot e=\int_K (2w-|\nabla w|^2)\,\mathrm{div}(\theta_je)
++2\,\nabla w\cdot D(\theta_je)\,\nabla w ,
+\]
+the volume form of the shape derivative (its boundary form
+$\int_{\partial K}(\partial_nw)^2\,V\cdot n$ is only consistent up to the
+discretization error, $1.4\cdot10^{-3}$ on the square). The integrand must
+be integrated as an expression, not interpolated in P2 (which costs the
+consistency: $1.6\cdot10^{-5}$ instead of $10^{-9}$).
+\item \emph{Checks.} P2 elements, reference mesh size $h=0.05$: square
+$T=0.0351441932$ (series $0.0351442537$, $1.7\cdot10^{-6}$), equilateral
+triangle $8.5\cdot10^{-7}$, rectangle $1\times0.1$ $1.3\cdot10^{-4}$,
+$1\times0.02$ $3\cdot10^{-3}$ (thin shapes are resolved by the anisotropic
+mapped mesh with the same number of elements). Dilation identity
+$\sum_i\nabla_{V_i}T\cdot(V_i-c)=4T$ to $10^{-14}$, translation invariance;
+Jacobian of $(x,y)$ against central differences $2.6\cdot10^{-8}$
+(\texttt{diagnose}: $1.8\cdot10^{-8}$); 0.1--0.3\,s per evaluation, most of
+it FreeFEM's start-up, meshing and interpreted loops. Tests:
+\texttt{tests/test\_apt.py} (skipped without FreeFEM).
+\item \emph{Remaining non-smoothness.} When the number of hull vertices
+changes the reference mesh changes ($T$ jumps by the discretization error,
+$\sim10^{-6}$ relative) and, as for $(A,P,W)$, points entering the hull
+create kinks; \texttt{diagnose} reports a deviation from a quadratic of
+$3\cdot10^{-4}$ along a segment.
+\end{itemize}
+
+\paragraph{A toolbox fix found on the way.} \texttt{UserFunction} evaluated
+batches smaller than $4\,n_{\mathrm{jobs}}$ in the calling process (good for
+cheap functions); with 20 samples and 10 workers the first level of the PDE
+run was therefore serial. The threshold is now 2 once one evaluation is
+measured to take more than 2\,ms.
+
+\paragraph{Run} (\texttt{python examples/user\_apt/run.py}: $m=12$,
+$M_0=20$, one Delaunay refinement, economical strategy chosen automatically
+at 0.25\,s per evaluation, 4 worker processes): $20\to48$ samples, 10\,326
+evaluations in 454 batches, no failures, 30\,min (level 0: 411\,s; level 1:
+1350\,s). All images satisfy the bounds: $TP^2/A^3\in[0.353,0.666]$.
+\begin{itemize}
+\item \emph{Upper boundary.} For $x\le\pi/(3\sqrt3)\approx0.605$ (the
+equilateral triangle) it follows the isosceles triangles, which tend to the
+Makai line $y=\frac43x$ as they flatten; from the equilateral triangle to the
+disk it passes through the square and the regular $k$-gons.
+\item \emph{Lower boundary.} The extremal samples are elongated hexagons to
+11-gons with rounded ends, i.e.\ polygonal stadiums; the stadium family
+(rectangle with two half disks, computed with 50-gons) lies slightly below
+all samples, which hulls of 12 points cannot reach, and tends to the
+P\'olya line $y=\frac23x$ as it lengthens. Rectangles are not extremal (they
+lie inside the diagram for $x\gtrsim0.3$).
+\item These observations suggest candidates for the two boundary curves
+(isosceles triangles and stadiums on the side of the triangle and of the
+P\'olya line); they are not proved here.
+\end{itemize}
+The cost is dominated by FreeFEM: about half of an evaluation is process
+start-up and meshing. A persistent FreeFEM process per worker (polygons
+through a pipe) would save most of it.
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=\textwidth]{figures/user_apt.jpg}
+\caption{$(A,P,T)$ for hulls of 12 points, 48 samples. Left: images,
+extracted boundary (red), bounds (dotted) and the families of rectangles
+(grey), isosceles triangles (green), stadiums (purple), regular $k$-gons
+(dots). Right: the shapes drawn at their images.}\label{fig:user-apt}
+\end{figure}
+
+%======================================================================
 \section{Plan: user-supplied, possibly expensive functionals}\label{sec:plan-pde}
 \emph{Status: the interface (\texttt{UserFunction}, \texttt{diagnose},
-\cref{sec:user}) and the batch-economical algorithms (M3, \cref{sec:m3}) are
-implemented; checkpointing, warm starts, the adaptor for external programs
-and the PDE demonstration (M4) remain.}
+\cref{sec:user}), the batch-economical algorithms (M3, \cref{sec:m3}) and a
+PDE demonstration with FreeFEM (M4, \cref{sec:apt}) are implemented; final
+images are stored with saved results; checkpointing, warm starts and a
+generic adaptor for external programs remain.}
 
 \paragraph{Goal.} The user comes with a map $F:X\to\R^2$ and its Jacobian,
 implemented in their own code (for instance a PDE solver computing an
@@ -1059,6 +1161,10 @@ differences are amplified by the nonconvex optimization); only statistically.
 Centroidal Voronoi Tessellations}, arXiv:2302.00603, 2023.
 \bibitem{Bogosel25FH} B.~Bogosel, \emph{Optimal Finsler--Hadwiger
 inequalities}, arXiv:2508.06285, 2025.
+\bibitem{Polya60} G.~P\'olya, \emph{Two more inequalities between physical
+and geometrical quantities}, J.\ Indian Math.\ Soc.\ 24:413--419, 1960.
+\bibitem{Makai59} E.~Makai, \emph{On the principal frequency of a convex
+membrane and related problems}, Czechoslovak Math.\ J.\ 9, 1959.
 \bibitem{DelyonHenrotPrivat} A.~Delyon, A.~Henrot, Y.~Privat, \emph{The
 missing $(A,D,r)$ diagram}, Ann.\ Inst.\ Fourier 72(5), 2022;
 arXiv:2005.05749.
