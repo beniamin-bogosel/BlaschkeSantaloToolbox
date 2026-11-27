@@ -971,40 +971,124 @@ create kinks; \texttt{diagnose} reports a deviation from a quadratic of
 $3\cdot10^{-4}$ along a segment.
 \end{itemize}
 
+\paragraph{A second solver: the lightning method.} FreeFEM costs
+0.1--0.3\,s per evaluation and gives $T$ to $\sim10^{-5}$ (worse for thin
+polygons). For polygons a mesh-free alternative is the lightning method of
+Gopal and Trefethen \cite{GopalTrefethen19}
+(\texttt{lightning\_torsion.py}, numpy only, selected by
+\texttt{run.py --solver lightning}, the default).
+\begin{itemize}
+\item \emph{Reduction to a Laplace problem.} $w=u-v$ with $v=\eta^2/2$,
+$\eta$ the coordinate across the narrowest direction of the polygon
+($\Delta v=1$), $u$ harmonic with $u=v$ on $\partial K$. On the boundary
+$|v|\le\mathrm{width}^2/8$; with $v=|z|^2/4$ instead, thin polygons lose
+digits to cancellation in $w=u-v$.
+\item \emph{Rational approximation.} $u=\mathrm{Re}\,f$,
+$f(z)=\sum_j c_j/(z-p_j)+\text{polynomial}$, the polynomial in the
+Vandermonde-with-Arnoldi basis \cite{BrubeckNT21}. Poles: $N=24$ per corner
+on the outward bisector at distances
+$\ell\,e^{-4(\sqrt N-\sqrt j)}$, $j=1..N$, $\ell$ the longer adjacent edge
+(from $\sim10^{-7}\ell$ to $\ell$). The real coefficients come from a
+least-squares fit of $v$ at boundary points clustered at the corners
+(oversampling~3).
+\item \emph{Thin polygons: shadow poles.} Across a narrow part of width
+$l$ the solution of a thin triangle behaves like $y\,l(x)$ with a kink of
+scale $l$ under the apex; corner poles cannot represent it on the opposite
+side. For every corner whose inward bisector meets the opposite edge at a
+distance $l<\ell/2$, a geometric cluster of 16 poles is placed outside that
+edge at distances $l\cdot[0.05,50]$, with sample points clustered there.
+Without them the error estimate for an isosceles triangle of height $0.03$
+(base 1) is $4\cdot10^{-2}$; with them $4\cdot10^{-9}$. (Poles along the
+edges at spacing $\sim$ the width, tried first, work for thin rectangles but
+not for triangles and cost seconds.)
+\item \emph{$T$ without quadrature error.} By Green's formula
+$\int_K f\,dA=\frac1{2i}\oint\bar z f\,dz$; on an edge $\bar z$ is affine in
+$z$ and $\int\bar z/(z-p)\,dz$ has a closed form (a logarithm whose
+argument stays in $(-\pi,\pi)$ since $p$ is off the segment); the polynomial
+part is integrated exactly by Gauss--Legendre, $\int_K\eta^2$ in closed
+form. $\nabla_VT$ by Hadamard's formula $\oint(\partial_nw)^2\,V\cdot n$
+(composite Gauss graded towards the corners and the shadow points), with
+$\nabla w=\overline{f'(z)}-\nabla v$.
+\item \emph{Error control.} By the maximum principle
+$|T-T_{\mathrm{exact}}|\le A\max_{\partial K}|\mathrm{Re}f-v|$; the residual
+is measured between the sample points. If the estimate exceeds $10^{-7}T$
+the fit is redone with $N=40$ and denser shadow clusters; above $10^{-5}$ the
+evaluation is reported as a failure.
+\item \emph{Checks} (\texttt{tests/test\_apt.py}, run without FreeFEM).
+Relative errors of $T$: square $7\cdot10^{-15}$, equilateral triangle
+$2\cdot10^{-14}$, rectangles $1\times t$ for $t=0.1,0.01,0.003,0.001$:
+$4\cdot10^{-13}$, $7\cdot10^{-14}$, $10^{-10}$, $2\cdot10^{-11}$; error
+estimates for isosceles triangles of heights $0.1$ to $0.003$:
+$\le2\cdot10^{-8}$; a square with an edge of length $10^{-6}$:
+$7\cdot10^{-12}$. Gradient against central differences: $10^{-10}$ to
+$10^{-8}$ ($10^{-5}$ for the triangle of height 0.003, limited by the
+differences); dilation identity to $10^{-9}$ or better.
+\item \emph{Cost} (one thread): hulls of 12 random points 85\,ms median;
+hulls squeezed by a factor 10 or 100: 0.15--0.4\,s median, 1.4\,s at
+most. The 50-vertex stadiums of the reference curves take 10--14\,s each
+(1200 corner poles); they are cached.
+\end{itemize}
+Compared with FreeFEM: no external program and no file protocol, $10^4$
+times more accurate, faster on typical hulls, an a posteriori error bound,
+and thin polygons are not a special case. On the other hand the cost grows
+like $k^3$ with the number $k$ of vertices ($\sim k$ poles per corner times
+$k$ corners in a dense least-squares problem), the method is specific to
+polygons and to the Laplacian, and the derivative is that of the exact $T$
+(consistent with the computed $T$ to its accuracy, $\sim10^{-9}$) rather
+than the exact derivative of a discrete $T$.
+
 \paragraph{A toolbox fix found on the way.} \texttt{UserFunction} evaluated
 batches smaller than $4\,n_{\mathrm{jobs}}$ in the calling process (good for
 cheap functions); with 20 samples and 10 workers the first level of the PDE
 run was therefore serial. The threshold is now 2 once one evaluation is
 measured to take more than 2\,ms.
 
-\paragraph{Run} (\texttt{python examples/user\_apt/run.py}: $m=12$,
-$M_0=20$, one Delaunay refinement, economical strategy chosen automatically
-at 0.25\,s per evaluation, 4 worker processes): $20\to48$ samples, 10\,326
-evaluations in 454 batches, no failures, 30\,min (level 0: 411\,s; level 1:
-1350\,s). All images satisfy the bounds: $TP^2/A^3\in[0.353,0.666]$.
+\paragraph{Runs} (\texttt{python examples/user\_apt/run.py --solver
+lightning} or \texttt{freefem}: $m=12$, $M_0=20$, one Delaunay refinement, economical
+strategy chosen automatically, 4 worker processes, seed 0):
+\begin{center}
+\begin{tabular}{lcc}
+& FreeFEM & lightning\\\hline
+time per evaluation (\texttt{diagnose}) & 268\,ms & 44\,ms\\
+Jacobian vs central differences & $1.8\cdot10^{-8}$ & $4.1\cdot10^{-9}$\\
+samples & $20\to48$ & $20\to53$\\
+evaluations (batches) & 10\,326 (454) & 11\,180 (454)\\
+failures & 0 & 0\\
+wall time (level 0 + level 1) & 1788\,s (411 + 1350) & 558\,s (172 + 376)\\
+$TP^2/A^3$ over the samples & $[0.3527,0.6661]$ & $[0.3523,0.6664]$
+\end{tabular}
+\end{center}
+The two diagrams have the same structure (\cref{fig:user-apt} shows the
+lightning run). Re-evaluating the 48 final FreeFEM samples with the
+lightning solver measures the FreeFEM error in $y$: median
+$2\cdot10^{-5}$, maximum $6\cdot10^{-4}$ (thin hulls), invisible at the
+scale of the figure but $10^4$ times the lightning error. The
+smoothness check of \texttt{diagnose} ($3\cdot10^{-4}$) is the same for both:
+it is dominated by the kinks of the convex hull, not by the solver.
 \begin{itemize}
 \item \emph{Upper boundary.} For $x\le\pi/(3\sqrt3)\approx0.605$ (the
 equilateral triangle) it follows the isosceles triangles, which tend to the
 Makai line $y=\frac43x$ as they flatten; from the equilateral triangle to the
 disk it passes through the square and the regular $k$-gons.
-\item \emph{Lower boundary.} The extremal samples are elongated hexagons to
-11-gons with rounded ends, i.e.\ polygonal stadiums; the stadium family
+\item \emph{Lower boundary.} The extremal samples are elongated polygons
+with rounded ends, i.e.\ polygonal stadiums; the stadium family
 (rectangle with two half disks, computed with 50-gons) lies slightly below
 all samples, which hulls of 12 points cannot reach, and tends to the
 P\'olya line $y=\frac23x$ as it lengthens. Rectangles are not extremal (they
 lie inside the diagram for $x\gtrsim0.3$).
-\item These observations suggest candidates for the two boundary curves
+\item Both runs show these features. These observations suggest candidates for the two boundary curves
 (isosceles triangles and stadiums on the side of the triangle and of the
 P\'olya line); they are not proved here.
 \end{itemize}
-The cost is dominated by FreeFEM: about half of an evaluation is process
-start-up and meshing. A persistent FreeFEM process per worker (polygons
-through a pipe) would save most of it.
+With FreeFEM about half of an evaluation is process start-up and meshing;
+a persistent FreeFEM process per worker (polygons through a pipe) would
+save most of it. The lightning solver avoids the question: it runs in the
+worker process.
 
 \begin{figure}[ht]
 \centering
 \includegraphics[width=\textwidth]{figures/user_apt.jpg}
-\caption{$(A,P,T)$ for hulls of 12 points, 48 samples. Left: images,
+\caption{$(A,P,T)$ for hulls of 12 points, 53 samples, lightning solver. Left: images,
 extracted boundary (red), bounds (dotted) and the families of rectangles
 (grey), isosceles triangles (green), stadiums (purple), regular $k$-gons
 (dots). Right: the shapes drawn at their images.}\label{fig:user-apt}
@@ -1014,7 +1098,8 @@ extracted boundary (red), bounds (dotted) and the families of rectangles
 \section{Plan: user-supplied, possibly expensive functionals}\label{sec:plan-pde}
 \emph{Status: the interface (\texttt{UserFunction}, \texttt{diagnose},
 \cref{sec:user}), the batch-economical algorithms (M3, \cref{sec:m3}) and a
-PDE demonstration with FreeFEM (M4, \cref{sec:apt}) are implemented; final
+PDE demonstration with FreeFEM and the lightning method (M4,
+\cref{sec:apt}) are implemented; final
 images are stored with saved results; checkpointing, warm starts and a
 generic adaptor for external programs remain.}
 
@@ -1165,6 +1250,11 @@ inequalities}, arXiv:2508.06285, 2025.
 and geometrical quantities}, J.\ Indian Math.\ Soc.\ 24:413--419, 1960.
 \bibitem{Makai59} E.~Makai, \emph{On the principal frequency of a convex
 membrane and related problems}, Czechoslovak Math.\ J.\ 9, 1959.
+\bibitem{GopalTrefethen19} A.~Gopal, L.~N.~Trefethen, \emph{Solving
+Laplace problems with corner singularities via rational functions}, SIAM J.\
+Numer.\ Anal.\ 57(5):2074--2094, 2019.
+\bibitem{BrubeckNT21} P.~D.~Brubeck, Y.~Nakatsukasa, L.~N.~Trefethen,
+\emph{Vandermonde with Arnoldi}, SIAM Review 63(2):405--415, 2021.
 \bibitem{DelyonHenrotPrivat} A.~Delyon, A.~Henrot, Y.~Privat, \emph{The
 missing $(A,D,r)$ diagram}, Ann.\ Inst.\ Fourier 72(5), 2022;
 arXiv:2005.05749.

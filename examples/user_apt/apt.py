@@ -1,5 +1,6 @@
 """User code (independent of bscvt): area, perimeter and torsional rigidity of
-planar convex polygons, the torsion being computed by FreeFEM.
+planar convex polygons, the torsion being computed by the lightning method
+(lightning_torsion.py, numpy only, default) or by FreeFEM (torsion.edp).
 
 For a convex body K with area A, perimeter P and torsional rigidity
     T = int_K w,     -Delta w = 1 in K,  w = 0 on the boundary,
@@ -13,17 +14,21 @@ thinning triangles), i.e. 2x/3 <= y <= 4x/3.
 Parametrization: K = convex hull of m points in [-1, 1]^2 (as in
 examples/user_apw), parameters p in [-1, 1]^(2m). A and P are computed
 exactly from the hull vertices; T and its derivatives with respect to the
-hull vertices come from torsion.edp (P2 finite elements on a mesh of the
-polygon that moves smoothly with the vertices; the derivative is the exact
-derivative of the discrete T). Points inside the hull have zero derivative.
+hull vertices come from
+  - lightning_torsion.py (solver="lightning"): rational approximation, T to ~1e-9
+    relative and Hadamard's formula for the derivative, 10-100 ms;
+  - torsion.edp (solver="freefem"): P2 finite elements on a mesh of the
+    polygon that moves smoothly with the vertices; the derivative is the
+    exact derivative of the discrete T, T to ~1e-5, 0.1-0.3 s.
+Points inside the hull have zero derivative.
 
 The computation is done on normalized points (translation and dilation
 invariance, see examples/user_adr/adr.py), so the mesh size h is relative
 to the size of the polygon.
 
-Requirements: FreeFEM (https://freefem.org). The executable is taken from
-the environment variable FREEFEM, else FreeFem++-nw or FreeFem++ on the PATH.
-Each evaluation runs one FreeFEM process (~0.1-0.3 s with the default mesh).
+Requirements for solver="freefem": FreeFEM (https://freefem.org). The
+executable is taken from the environment variable FREEFEM, else FreeFem++-nw
+or FreeFem++ on the PATH. Each evaluation runs one FreeFEM process.
 """
 import os
 import shutil
@@ -32,6 +37,8 @@ import tempfile
 
 import numpy as np
 from scipy.spatial import ConvexHull
+
+import lightning_torsion
 
 EDP = os.path.join(os.path.dirname(os.path.abspath(__file__)), "torsion.edp")
 H = 0.05                     # mesh size on the reference polygon (radius 1)
@@ -77,9 +84,13 @@ def polygon_AP(V):
     return A, L.sum(), gA, np.roll(u, 1, 0) - u
 
 
-def apt(p, h=H):
+LIGHTNING_MAX_ERR = 1e-5      # error estimate above which an evaluation fails
+
+
+def apt(p, solver="lightning", h=H):
     """The function handed to the toolbox: (x, y) = (4 pi A/P^2, 8 pi T/A^2)
-    and its Jacobian (2, 2m) for the convex hull of the points p.reshape(m, 2)."""
+    and its Jacobian (2, 2m) for the convex hull of the points p.reshape(m, 2).
+    solver: "lightning" or "freefem" (h: its mesh size)."""
     P_ = np.asarray(p, float).reshape(-1, 2)
     s = np.ptp(P_, axis=0).max()
     if s <= 1e-12:
@@ -91,7 +102,14 @@ def apt(p, h=H):
     A, P, gA, gP = polygon_AP(V)
     if A <= 1e-6:
         raise ValueError("degenerate (flat) convex hull")
-    T, gT, _ = torsion(V, h)
+    if solver == "lightning":
+        T, gT, err = lightning_torsion.torsion(V)
+        if not err <= LIGHTNING_MAX_ERR:
+            raise RuntimeError(f"lightning: error estimate {err:.1e}")
+    elif solver == "freefem":
+        T, gT, _ = torsion(V, h)
+    else:
+        raise ValueError(f"unknown solver {solver!r}")
     x = 4 * np.pi * A / P ** 2
     y = 8 * np.pi * T / A ** 2
     Jx = np.zeros_like(Q)
@@ -101,9 +119,11 @@ def apt(p, h=H):
     return np.array([x, y]), np.vstack([Jx.ravel(), Jy.ravel()]) / s
 
 
-# reference values for tests: torsion of a rectangle a x b (series) and of
-# the equilateral triangle of side a (sqrt(3) a^4 / 320)
+# reference values for tests: torsion of a rectangle a x b (single series,
+# converges like terms^-4) and of the equilateral triangle of side a
+# (sqrt(3) a^4 / 320)
 def torsion_rectangle(a, b, terms=2000):
-    m = np.arange(1, terms, 2)[:, None]
-    n = m.T
-    return float((64 * a * b / np.pi ** 6 / (m ** 2 * n ** 2 * (m ** 2 / a ** 2 + n ** 2 / b ** 2))).sum())
+    a, b = max(a, b), min(a, b)
+    n = np.arange(1, 2 * terms, 2)
+    return float(a * b ** 3 / 12 * (1 - 192 * b / (np.pi ** 5 * a)
+                                    * np.sum(np.tanh(n * np.pi * a / (2 * b)) / n ** 5)))

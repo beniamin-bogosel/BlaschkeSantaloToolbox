@@ -1,29 +1,35 @@
 """A PDE-based diagram: area, perimeter and torsional rigidity of convex
 polygons, the torsion being computed by FreeFEM (see apt.py, torsion.edp).
 
-    python examples/user_apt/run.py [--m 12 --nref 1 --n_jobs 4]
+    python examples/user_apt/run.py [--m 12 --nref 1 --n_jobs 4 --solver lightning]
 
 Coordinates x = 4 pi A/P^2, y = 8 pi T/A^2 (disk: (1, 1)). Reference curves:
 Polya / Makai bounds 2x/3 <= y <= 4x/3 (convex sets), Saint-Venant y <= 1,
 rectangles and regular polygons.
 """
 import argparse
+import functools
 import os
 import sys
 import time
 
-import numpy as np
+for _v in ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS"):
+    os.environ.setdefault(_v, "1")          # one BLAS thread per worker process
+import numpy as np                          # noqa: E402
 
-import bscvt
+import bscvt                                # noqa: E402
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from apt import apt, polygon_AP, torsion, torsion_rectangle    # noqa: E402  (user code)
+import lightning_torsion                                       # noqa: E402
+
+SOLVER = "lightning"
 
 
 def xy_polygon(V):
     """(x, y) of the convex polygon V (counter-clockwise)."""
     A, P, _, _ = polygon_AP(V)
-    T = torsion(V)[0]
+    T = (lightning_torsion.torsion if SOLVER == "lightning" else torsion)(V)[0]
     return 4 * np.pi * A / P ** 2, 8 * np.pi * T / A ** 2
 
 
@@ -62,8 +68,16 @@ def figure(res, p, tag, m):
     fig, axs = plt.subplots(1, 2, figsize=(11, 5.2))
     s = np.linspace(0, 1, 200)
     rx, ry = rectangles(np.geomspace(1e-3, 1, 200))
-    tri = isosceles(np.r_[np.geomspace(0.01, np.sqrt(3) / 2, 25), np.geomspace(0.9, 8, 10)])
-    st = stadiums([0, 0.1, 0.25, 0.5, 1, 1.5, 2, 3, 4, 6, 8, 16, 40])
+    cache = os.path.join(os.path.dirname(tag), f"families_{SOLVER}.npz")
+    if os.path.exists(cache):                       # the stadiums take ~3 min
+        dat = np.load(cache)
+        tri, st, reg = dat["tri"], dat["st"], dat["reg"]
+    else:
+        tri = isosceles(np.r_[np.geomspace(0.01, np.sqrt(3) / 2, 25), np.geomspace(0.9, 8, 10)])
+        st = stadiums([0, 0.1, 0.25, 0.5, 1, 1.5, 2, 3, 4, 6, 8, 16, 40])
+        reg = np.array([xy_polygon(np.c_[np.cos(th), np.sin(th)])
+                        for th in (2 * np.pi * np.arange(k) / k for k in range(3, 9))])
+        np.savez(cache, tri=tri, st=st, reg=reg)
     for ax in axs:
         ax.plot(s, 2 * s / 3, "k:", lw=0.8)
         ax.plot(s, np.minimum(4 * s / 3, 1), "k:", lw=0.8)
@@ -76,13 +90,11 @@ def figure(res, p, tag, m):
         ax.set_ylabel(r"$y = 8\pi T/A^2$")
     axs[0].plot(Y[:, 0], Y[:, 1], ".", c="tab:red", ms=3, label=f"hulls of {m} points")
     plot_boundary(b, ax=axs[0], color="tab:red", lw=0.8)
-    for k in range(3, 9):                           # regular polygons
-        th = 2 * np.pi * np.arange(k) / k
-        yk = xy_polygon(np.c_[np.cos(th), np.sin(th)])
+    for k, yk in zip(range(3, 9), reg):             # regular polygons
         axs[0].plot(*yk, "ko", ms=3)
         axs[0].annotate(str(k), yk, textcoords="offset points", xytext=(-9, 2), fontsize=7)
     axs[0].legend(fontsize=7, loc="lower right")
-    axs[0].set_title(f"M = {len(Y)}; dotted: Polya/Makai and Saint-Venant bounds; "
+    axs[0].set_title(f"{SOLVER}, M = {len(Y)}; dotted: Polya/Makai and Saint-Venant bounds; "
                      "dots: regular k-gons", fontsize=8)
     # the shapes, drawn at their images
     hb = set(ConvexHull(Y).vertices)
@@ -108,15 +120,18 @@ def main():
     ap.add_argument("--strategy", default="auto", choices=["auto", "standard", "economical"])
     ap.add_argument("--n_jobs", type=int, default=4)
     ap.add_argument("--out", default="results/user_apt")
+    ap.add_argument("--solver", default="lightning", choices=["lightning", "freefem"])
     ap.add_argument("--plot_only", action="store_true", help="redraw from the saved result")
     args = ap.parse_args()
+    global SOLVER
+    SOLVER = args.solver
     os.makedirs(args.out, exist_ok=True)
-    tag = os.path.join(args.out, f"apt_m{args.m}")
+    tag = os.path.join(args.out, f"apt_m{args.m}_{args.solver}")
 
     # 1. the user's function as a toolbox problem
-    p = bscvt.UserFunction(apt, n=2 * args.m, lb=-1.0, ub=1.0,
+    p = bscvt.UserFunction(functools.partial(apt, solver=args.solver), n=2 * args.m, lb=-1.0, ub=1.0,
                            box=(-0.1, 1.1, -0.1, 1.1), n_jobs=args.n_jobs,
-                           name=f"(4 pi A/P^2, 8 pi T/A^2), hull of {args.m} points")
+                           name=f"(4 pi A/P^2, 8 pi T/A^2), hull of {args.m} points, {args.solver}")
     if args.plot_only:
         res = bscvt.Result.load(tag, p)
     else:

@@ -134,14 +134,23 @@ perimeter, moment of inertia of convex polygons) and `examples/user_adr/`
 (area, diameter, inradius, a hard non-smooth case).
 
 A PDE example: `examples/user_apt/` computes the torsional rigidity
-T = ∫w (−Δw = 1, w = 0 on the boundary) of convex polygons with
-[FreeFEM](https://freefem.org) (P2 elements), called once per evaluation
-through a small file protocol (`torsion.edp`, `apt.py`). The mesh of a
-reference polygon is mapped onto each polygon, so it moves smoothly with the
-vertices (no remeshing noise), and the returned gradient is the exact
-derivative of the discrete T (volume form of the shape derivative). The
-FreeFEM executable is found on the PATH or through the `FREEFEM` variable;
-`tests/test_apt.py` is skipped without FreeFEM.
+T = ∫w (−Δw = 1, w = 0 on the boundary) of convex polygons with two
+interchangeable solvers (`run.py --solver lightning|freefem`):
+
+* **lightning** (default, `lightning_torsion.py`, numpy only): the harmonic
+  part of w is a rational function with poles clustered at the corners
+  (Gopal & Trefethen's lightning method [6]) plus "shadow" poles across the
+  narrow parts of thin polygons, fitted by least squares on the boundary (polynomial part in the
+  Vandermonde-with-Arnoldi basis [7]).
+  T comes from the coefficients in closed form, the gradient from
+  Hadamard's formula, and the maximum principle gives an error estimate.
+  T to ~1e-9 relative (also for thin polygons), 50–100 ms per evaluation.
+* **freefem** (`torsion.edp`): [FreeFEM](https://freefem.org) P2 elements, one
+  process per evaluation. The mesh of a reference polygon is mapped onto
+  each polygon, so it moves smoothly with the vertices, and the gradient is
+  the exact derivative of the discrete T. T to ~1e-5, 0.1–0.3 s per
+  evaluation. The executable is found on the PATH or through the `FREEFEM`
+  variable; its tests are skipped without FreeFEM.
 
 Things to know:
 
@@ -208,7 +217,7 @@ objective no longer decreases at machine precision.
 | `FinslerHadwiger()` | (Q/p², 12√3 S/p²) for triangles, Q = Σ(a−b)², p = a+b+c; exact boundary known | 2 | [2] | `examples/finsler_hadwiger.py` |
 | `apw` (user code) | (4πA/P², A²/(2πW)), convex hulls of m points | 2m | — | `examples/user_apw/` |
 | `adr` (user code) | (2r/D, πr²/A), convex hulls of m points; exact boundary known | 2m | [3] | `examples/user_adr/` |
-| `apt` (user code, FreeFEM) | (4πA/P², 8πT/A²), T torsional rigidity, convex hulls of m points | 2m | [4, 5] | `examples/user_apt/` |
+| `apt` (user code, lightning or FreeFEM) | (4πA/P², 8πT/A²), T torsional rigidity, convex hulls of m points | 2m | [4, 5, 6] | `examples/user_apt/` |
 | `Cubic` (template) | (discriminant, Σ roots²) of t³+at²+bt+c, a,b,c ∈ [−1,1] | 3 | — | `examples/custom_problem.py` |
 
 ## Reproducing Section 3 of the paper
@@ -256,6 +265,11 @@ initializations and the reference tests are skipped.
    quantities*, J. Indian Math. Soc. 24, 1960 (T P²/A³ ≥ 1/3 for convex sets).
 5. E. Makai, *On the principal frequency of a convex membrane and related
    problems*, Czechoslovak Math. J. 9, 1959 (T P²/A³ ≤ 2/3 for convex sets).
+6. A. Gopal, L. N. Trefethen, *Solving Laplace problems with corner
+   singularities via rational functions*, SIAM J. Numer. Anal. 57(5),
+   2074–2094, 2019.
+7. P. D. Brubeck, Y. Nakatsukasa, L. N. Trefethen, *Vandermonde with Arnoldi*,
+   SIAM Review 63(2), 405–415, 2021.
 
 ## Tests
 
