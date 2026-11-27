@@ -1111,11 +1111,58 @@ different distances from the hull. The shapes there are elongated hulls with
 rounded ends at both levels.
 \item So refinement alone does not tell whether the gap to the stadium
 curve, growing with $x$, is a property of hulls of 12 points or a sampling
-effect (samples not pushed to the boundary). An independent check would be a
-direct computation of the lower boundary for $m=12$, e.g.\ minimizing
-$\langle\nu,F(p)\rangle$ for outward normals $\nu$ of the lower side,
-started from the boundary samples.
+effect (samples not pushed to the boundary).
 \end{itemize}
+
+\paragraph{Direct check of the lower side} (\texttt{examples/user\_apt/lower\_check.py},
+L-BFGS-B with the exact Jacobian, lightning solver, 4 workers, 99\,s). For
+the slopes $s$ of the stadium curve at $x=0.3,\dots,0.9$, minimize
+$g(p)=y-sx$ (the support function of the diagram in the direction $(s,-1)$)
+over hulls of $m$ points: for $m=12$ from the 3 samples of the level-2 run
+with the lowest $g$; for $m=24$ from the $m=12$ optimum with points added on
+its longest edges. Support values (lower is further out):
+\begin{center}
+\begin{tabular}{ccccccc}
+$x$ & $s$ & samples ($M=161$) & $m=12$ & $m=24$ & stadiums\\\hline
+0.3 & 0.827 & $-0.01911$ & $-0.01914$ & $-0.02368$ & $-0.02639$\\
+0.5 & 0.973 & $-0.07987$ & $-0.08098$ & $-0.08350$ & $-0.08630$\\
+0.6 & 1.065 & $-0.12753$ & $-0.12850$ & $-0.13391$ & $-0.13684$\\
+0.7 & 1.167 & $-0.19005$ & $-0.19200$ & $-0.19833$ & $-0.20401$\\
+0.8 & 1.273 & $-0.26486$ & $-0.26532$ & $-0.27446$ & $-0.28226$\\
+0.9 & 1.357 & $-0.32672$ & $-0.33035$ & $-0.33919$ & $-0.35520$
+\end{tabular}
+\end{center}
+\begin{itemize}
+\item \emph{Sampling.} Optimizing with $m=12$ improves on the best sample by
+$3\cdot10^{-5}$ to $2\cdot10^{-3}$ ($4\cdot10^{-3}$ at $x=0.9$): the CVT
+samples are close to the lower boundary of the $m=12$ diagram.
+\item \emph{Parametrization.} With $m=24$ the support values decrease by
+$2.5\cdot10^{-3}$ to $9\cdot10^{-3}$, which removes 36--65\% of the distance
+to the stadiums (distance for $m=12$: $0.005$--$0.025$; for $m=24$:
+$0.003$--$0.016$).
+The gap seen in the diagram is mainly due to the parametrization (polygons
+with at most 12 vertices), not to the sampling.
+\item \emph{Inactive points.} The optimal hulls use only 9--10 of the 12
+points (12--14 of 24); the other points lie inside the hull, where their
+gradient is zero, and a gradient method cannot bring them back. The values
+above are therefore upper bounds for the support values of the $m$-point
+diagrams. All parameters are active in parametrizations by edge vectors or
+by second differences of a profile (as in Section 5).
+\item \emph{Shapes} (\cref{fig:user-apt-check}): elongated with two rounded
+ends, more vertices on the ends for $m=24$; at $x=0.3$ the optimizer moved to
+a thin quadrilateral ($m=12$) / heptagon ($m=24$) near $x\approx0.22$--$0.27$.
+The stadium family stays below all computed shapes; these computations do
+not decide whether it is the lower boundary for convex sets.
+\end{itemize}
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=\textwidth]{figures/user_apt_check.jpg}
+\caption{Direct check of the lower side: support points of the optimized
+hulls ($m=12$ red, $m=24$ blue) for the slopes of the stadium curve at
+$x=0.3,\dots,0.9$, the level-2 samples (grey) and the stadiums (purple); right:
+the optimal shapes and their numbers of hull vertices.}\label{fig:user-apt-check}
+\end{figure}
 
 \paragraph{Reproducibility of runs: a native-backend fix.} Repeating a
 short \texttt{TrDet(2)} run with the same seed in fresh processes gave
