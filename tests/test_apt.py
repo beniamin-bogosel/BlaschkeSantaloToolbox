@@ -10,6 +10,7 @@ import pytest
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "examples", "user_apt"))
 from apt import (apt, apt_edges, edge_polygon, edges_from_polygon, torsion,  # noqa: E402
                  torsion_rectangle, xy_polygon)
+import fem_torsion  # noqa: E402
 import lightning_torsion  # noqa: E402
 
 needs_freefem = pytest.mark.skipif(
@@ -151,3 +152,40 @@ def test_lightning_default_tolerance_vs_reference(seed):
         assert err <= lightning_torsion.TOL
         assert abs(T / Tr - 1) < 1e-6
         assert np.abs(G - Gr).max() < 1e-5 * np.abs(Gr).max()
+
+
+@pytest.mark.parametrize("V, exact", EXACT + [(np.array([[0, 0], [1, 0], [1, 0.1], [0, 0.1]]),
+                                               torsion_rectangle(1, 0.1))])
+def test_fem_exact_values(V, exact):
+    T, G, err = fem_torsion.torsion(V)
+    assert abs(T / exact - 1) < 1e-5 and err < 1e-4
+    check_invariances(V, T, G, 1e-10)                          # exact for the moved-mesh derivative
+
+
+@pytest.mark.parametrize("n", [11, 23])
+def test_fem_vs_lightning(n):
+    from apt import edge_polygon
+    V = edge_polygon(np.random.default_rng(n).uniform(-1, 1, 2 * n))[0]
+    T, G, _ = fem_torsion.torsion(V)
+    Tl, Gl, _ = lightning_torsion.torsion(V, tol=1e-9)
+    assert abs(T / Tl - 1) < 1e-4
+    assert np.abs(G - Gl).max() < 1e-3 * np.abs(Gl).max()
+
+
+def test_fem_merged_vertices():
+    # a repeated vertex is merged; the two copies share its gradient
+    V = np.array([[0, 0], [1, 0], [1, 1], [1, 1], [0, 1.0]])
+    T, G, _ = fem_torsion.torsion(V)
+    T0, G0, _ = fem_torsion.torsion(np.delete(V, 3, axis=0))
+    assert T == T0 and np.allclose(G[2] + G[3], G0[2]) and np.allclose(G[2], G[3])
+
+
+def test_apt_fem_jacobian():
+    p = np.random.default_rng(3).uniform(-1, 1, 12)
+    y, J = apt(p, solver="fem")
+    yl, _ = apt(p, solver="lightning", tol=1e-9)
+    assert np.allclose(y, yl, rtol=1e-4)
+    d = 1e-6
+    Jfd = np.array([(apt(p + d * e, solver="fem")[0] - apt(p - d * e, solver="fem")[0]) / (2 * d)
+                    for e in np.eye(len(p))]).T
+    assert np.abs(J - Jfd).max() < 1e-3 * np.abs(J).max()

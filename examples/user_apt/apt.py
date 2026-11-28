@@ -18,6 +18,10 @@ hull vertices come from
   - lightning_torsion.py (solver="lightning"): rational approximation with
     an a posteriori error bound (accepted below 1e-4; true relative error
     of T 1e-9..1e-6) and Hadamard's formula for the derivative, 10-100 ms;
+  - fem_torsion.py (solver="fem"): P1 elements on a quality mesh, 3 midpoint
+    refinements, Richardson extrapolation in h (T to ~1e-5, gradient ~1e-4,
+    remeshing jumps ~1e-5; 0.01-0.05 s, almost independent of the number of
+    vertices);
   - torsion.edp (solver="freefem"): P2 finite elements on a mesh of the
     polygon that moves smoothly with the vertices; the derivative is the
     exact derivative of the discrete T, T to ~1e-5, 0.1-0.3 s.
@@ -39,6 +43,7 @@ import tempfile
 import numpy as np
 from scipy.spatial import ConvexHull
 
+import fem_torsion
 import lightning_torsion
 
 EDP = os.path.join(os.path.dirname(os.path.abspath(__file__)), "torsion.edp")
@@ -100,6 +105,8 @@ def xy_polygon(V, solver="lightning", h=H, tol=None):
         T, gT, err = lightning_torsion.torsion(V, tol=lightning_torsion.TOL if tol is None else tol)
         if not err <= max(LIGHTNING_MAX_ERR, tol or 0):
             raise RuntimeError(f"lightning: error estimate {err:.1e}")
+    elif solver == "fem":
+        T, gT, _ = fem_torsion.torsion(V)
     elif solver == "freefem":
         T, gT, _ = torsion(V, h)
     else:
