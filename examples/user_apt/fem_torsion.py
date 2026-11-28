@@ -38,6 +38,7 @@ from scipy.spatial import Delaunay
 FACTOR = 1.0             # coarse size h0 = FACTOR * min(diam / 8, width / 3)
 LEVELS = 4               # coarse mesh + 3 midpoint refinements
 MERGE = 1e-9             # vertices closer than MERGE * diameter are merged
+MAX_COARSE = 4000        # refuse polygons whose coarse mesh would be larger (very thin)
 
 
 def polygon_scales(V):
@@ -159,7 +160,10 @@ def mean_value_coordinates(V, X):
     dot = (D * Dn).sum(2)
     tan_half = cross / (r * np.roll(r, -1, axis=1) + dot)            # tan(alpha_i / 2)
     w = (np.roll(tan_half, 1, axis=1) + tan_half) / r
-    return w / w.sum(1, keepdims=True)
+    lam = w / w.sum(1, keepdims=True)
+    if not np.all(np.isfinite(lam)):
+        raise RuntimeError("mean value coordinates: node on the boundary")
+    return lam
 
 
 def node_velocities(V, P, edge, tpar):
@@ -203,17 +207,24 @@ def torsion(V, factor=FACTOR, levels=LEVELS):
     Wn = (W - c) / s
     width, diam, _ = polygon_scales(Wn)
     h0 = factor * min(diam / 8, width / 3)
+    area = 0.5 * np.sum(Wn[:, 0] * np.roll(Wn[:, 1], -1) - np.roll(Wn[:, 0], -1) * Wn[:, 1])
+    perim = np.linalg.norm(np.roll(Wn, -1, 0) - Wn, axis=1).sum()
+    if not area > 0 or 2.3 * area / h0 ** 2 + perim / h0 + len(Wn) > MAX_COARSE:
+        raise ValueError(f"FEM: polygon too thin for the coarse mesh (width/diam = {width / diam:.1e})")
     k = len(Wn)
     P, T, edge, tpar = quality_mesh(Wn, h0)
     Ts, Gs = [], []
-    for lev in range(levels):
-        if lev > 0:
-            P, T, edge, tpar = refine(P, T, edge, tpar, k)
-        interior = np.flatnonzero(edge < 0)
-        Th, _, g = p1_solve(P, T, interior)
-        lam = node_velocities(Wn, P, edge, tpar)
-        Ts.append(Th)
-        Gs.append(lam.T @ g)                                           # (k, 2)
+    with np.errstate(divide="ignore", invalid="ignore"):     # checked below
+        for lev in range(levels):
+            if lev > 0:
+                P, T, edge, tpar = refine(P, T, edge, tpar, k)
+            interior = np.flatnonzero(edge < 0)
+            Th, _, g = p1_solve(P, T, interior)
+            lam = node_velocities(Wn, P, edge, tpar)
+            Ts.append(Th)
+            Gs.append(lam.T @ g)                                       # (k, 2)
+    if not (np.all(np.isfinite(Ts)) and all(np.all(np.isfinite(g)) for g in Gs)):
+        raise RuntimeError("FEM: non-finite result (degenerate mesh)")
     T1, T2, T3 = Ts[-3:]
     G1, G2, G3 = Gs[-3:]
     Tx = (64 * T3 - 20 * T2 + T1) / 45

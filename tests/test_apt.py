@@ -8,7 +8,7 @@ import numpy as np
 import pytest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "examples", "user_apt"))
-from apt import (apt, apt_edges, edge_polygon, edges_from_polygon, torsion,  # noqa: E402
+from apt import (apt, apt_edges, edge_polygon, edges_from_polygon, polygon_AP, torsion,  # noqa: E402
                  torsion_rectangle, xy_polygon)
 import fem_torsion  # noqa: E402
 import lightning_torsion  # noqa: E402
@@ -189,3 +189,44 @@ def test_apt_fem_jacobian():
     Jfd = np.array([(apt(p + d * e, solver="fem")[0] - apt(p - d * e, solver="fem")[0]) / (2 * d)
                     for e in np.eye(len(p))]).T
     assert np.abs(J - Jfd).max() < 1e-3 * np.abs(J).max()
+
+
+# --- convex parametrizations (examples/user_apt/convex_param.py) -----------
+
+def _fd_vertices(fmap, x, d=1e-7):
+    return np.stack([(fmap(x + d * e)[0] - fmap(x - d * e)[0]) / (2 * d) for e in np.eye(len(x))], -1)
+
+
+def test_convex_param_jacobians_and_convexity():
+    import convex_param as cp
+    rng = np.random.default_rng(6)
+    P = rng.uniform(-1, 1, (12, 2))
+    from scipy.spatial import ConvexHull
+    P = P[ConvexHull(P).vertices]
+    N = 24
+    C = cp.convexity_matrix(N)
+    p = cp.support_of_polygon(P, N) + 0.01            # strictly feasible
+    g = 1 / cp.radial_of_polygon(P, N)
+    assert (C @ p).min() >= -1e-12 and (C @ g).min() >= -1e-12   # Prop. 2.5 / inscribed
+    w = cp.snn_of_polygon(P, 12, beta=0.2, rng=0)
+    for fmap, x in [(cp.support, p), (cp.gauge, g), (cp.snn, w)]:
+        V, dV = fmap(x)
+        assert np.allclose(dV, _fd_vertices(fmap, x), atol=1e-6 * np.abs(dV).max())
+        E = np.roll(V, -1, 0) - V
+        cross = E[:, 0] * np.roll(E[:, 1], -1) - E[:, 1] * np.roll(E[:, 0], -1)
+        assert cross.min() >= -1e-9 * np.abs(cross).max()       # convex, ccw
+    # gauge samples of the polygon reproduce its vertices on the rays (inscribed)
+    Vg, _ = cp.gauge(g)
+    assert abs(polygon_AP(Vg)[0] / polygon_AP(P - P.mean(0))[0] - 1) < 0.05
+
+
+def test_convex_param_xy_jacobian():
+    import convex_param as cp
+    N = 24
+    p = 1 + 0.2 * np.cos(2 * np.arange(N) * 2 * np.pi / N)       # smooth convex shape
+    assert (cp.convexity_matrix(N) @ p).min() > 0
+    for fmap, x in [(cp.support, p), (cp.gauge, p)]:
+        y, J = cp.xy_param(*fmap(x), solver="lightning")
+        f = lambda z: cp.xy_param(*fmap(z), solver="lightning")[0]   # noqa: E731
+        Jfd = np.stack([(f(x + 1e-6 * e) - f(x - 1e-6 * e)) / 2e-6 for e in np.eye(N)], -1)
+        assert np.abs(J - Jfd).max() < 1e-4 * np.abs(J).max()
