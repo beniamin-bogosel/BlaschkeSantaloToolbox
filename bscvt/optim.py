@@ -181,11 +181,29 @@ class _Block:
             self.Q = self.R = None
 
     def project(self, v):
-        return v if self.Q is None else v - self.Q @ (self.Q.T @ v)
+        if self.Q is None:
+            return v
+        if len(self.W) == len(v):                      # vertex: no feasible direction
+            return np.zeros_like(v)
+        w = v - self.Q @ (self.Q.T @ v)
+        return w - self.Q @ (self.Q.T @ w)             # twice: round-off relative to |w|, not |v|
+
+    def add(self, j, G):
+        """Add constraint j unless G_j is (numerically) in span(G_W^T): such a
+        row is constant along the face, so it cannot block it."""
+        gj = G[j]
+        if self.Q is not None and \
+                np.linalg.norm(gj - self.Q @ (self.Q.T @ gj)) <= 1e-10 * np.linalg.norm(gj):
+            return False
+        self.set(self.W + [int(j)], G)
+        return True
 
     def multipliers(self, g):
         """lambda with g + G_W^T lambda = 0 (least squares)."""
-        return -np.linalg.solve(self.R, self.Q.T @ g)
+        try:
+            return -np.linalg.solve(self.R, self.Q.T @ g)
+        except np.linalg.LinAlgError:
+            return -np.linalg.lstsq(self.R, self.Q.T @ g, rcond=None)[0]
 
 
 def active_set_lbfgs_lin(fun, X0, G, Hrhs, m=15, maxiter=1000, maxfev=None, gtol=1e-10,
@@ -291,7 +309,7 @@ def active_set_lbfgs_lin(fun, X0, G, Hrhs, m=15, maxiter=1000, maxfev=None, gtol
         inW = np.zeros((M, q), bool)
         for i, b in enumerate(blocks):
             inW[i, b.W] = True
-        blk = (~inW) & (rate > 1e-14 * gscale * np.linalg.norm(D, axis=1, keepdims=True))
+        blk = (~inW) & (rate > 1e-12 * gscale * np.linalg.norm(D, axis=1, keepdims=True))
         with np.errstate(divide="ignore", invalid="ignore"):
             ratios = np.where(blk, slack / np.where(blk, rate, 1.0), np.inf)
         tmax = ratios.min(1)
@@ -323,7 +341,7 @@ def active_set_lbfgs_lin(fun, X0, G, Hrhs, m=15, maxiter=1000, maxfev=None, gtol
             if np.isfinite(tmax[i]):
                 b = blocks[i]
                 if len(b.W) < n:
-                    b.set(b.W + [int(jblk[i])], G)
+                    b.add(int(jblk[i]), G)
         s, y = (Xt - X).ravel(), (gt - g).ravel()
         if s @ y > 1e-12 * np.linalg.norm(s) * np.linalg.norm(y):
             pairs.append((s, y))

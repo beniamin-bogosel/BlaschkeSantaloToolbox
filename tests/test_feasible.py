@@ -97,3 +97,30 @@ def test_no_lincon_is_the_box():
     Y = rng.uniform(-3, 4, (10, 5))
     assert np.array_equal(F.project(Y), np.clip(Y, -1.0, 2.0))
     assert np.array_equal(F.sample(7, rng=4), p.sample(7, rng=4))
+
+
+def test_qp_ill_conditioned_degenerate_case():
+    # captured from a linearized Lloyd step (support function, N = 48):
+    # H = J'J + 1e-8 |J|^2 I (cond ~ 1e8), solution at a degenerate vertex.
+    # Before the fix: dependent rows entered the working set, the iteration
+    # cap was reached and the result violated the constraints by 4e-5.
+    import os
+    c = np.load(os.path.join(os.path.dirname(__file__), "data", "qp_illconditioned_support48.npz"))
+    H, g, G, h = c["H"], c["g"], c["G"], c["h"]
+    x, W, lam, it = qp(H, g, G, h, c["x0"])
+    assert np.all(G @ x <= h + 1e-12)
+    assert it < 200 and np.linalg.matrix_rank(G[W]) == len(W)
+    assert lam.min() >= 0
+    assert np.abs(H @ x + g + G[W].T @ lam).max() <= 1e-6 * np.abs(g).max()
+
+
+def test_qp_stops_on_round_off_steps():
+    # captured (support function, N = 48, cond(H) ~ 1e8, |g| ~ 1e-6): the KKT
+    # steps are round-off (~5e-11), above the absolute step tolerance; before
+    # the fix qp took full noise steps up to the iteration cap (1970).
+    import os
+    c = np.load(os.path.join(os.path.dirname(__file__), "data", "qp_stall_support48.npz"))
+    H, g, G, h = c["H"], c["g"], c["G"], c["h"]
+    x, W, lam, it = qp(H, g, G, h, c["x0"])
+    assert it < 50 and np.all(G @ x <= h + 1e-12) and lam.min() >= 0
+    assert np.abs(H @ x + g + G[W].T @ lam).max() <= 1e-8 * np.abs(g).max()

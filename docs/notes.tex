@@ -251,7 +251,8 @@ $F(X)\in\R^{M\times2}$; \texttt{F\_and\_jac(X)} returns also the Jacobians
 wraps plain (possibly non-vectorized) functions, \texttt{check\_jacobian}
 compares a user Jacobian with finite differences and \texttt{estimate\_box}
 returns the bounding box of the images of random samples enlarged by 25\% on
-each side.
+each side. Optional linear constraints \texttt{lincon=(A, b)} on the
+parameters: \cref{sec:lincon}.
 
 \paragraph{Running} (\texttt{bscvt/api.py}). \texttt{bscvt.run(problem, M0,
 nref, method, \dots)} performs Algorithm~3 and returns a \texttt{Result}
@@ -1245,6 +1246,276 @@ extracted boundary (red), convex hull of the images (dashed), stadiums
 (purple).}\label{fig:user-apt-lower}
 \end{figure}
 
+\paragraph{A third solver: P1 finite elements with extrapolation}
+(\texttt{fem\_torsion.py}, \texttt{solver="fem"}, numpy and scipy only).
+The parametrizations below have 24--64 vertices, where the lightning solver
+is expensive (its cost grows like $k^3$ with the number $k$ of vertices).
+\begin{itemize}
+\item \emph{Meshes.} A quality coarse mesh: the edges are split into pieces
+of length $\le h_0$, an equilateral lattice of spacing $h_0$ fills the
+interior (kept at distance $\ge h_0/2$ from the boundary), Delaunay
+triangulation; $h_0=\min(\mathrm{diam}/8,\ \mathrm{width}/3)$. Three
+midpoint refinements give four levels $h_0,\dots,h_0/8$.
+\item \emph{Extrapolation.} On each level the discrete torsion
+$T_h=\max_v 2\int v-\int|\nabla v|^2$ over P1 functions. With
+$T_h=T+c_2h^2+c_4h^4+\dots$ the last three levels give
+$T\approx(64T_3-20T_2+T_1)/45$. The corners add terms $h^{2\pi/\alpha}$
+($\alpha$ the interior angles), so the extrapolated error decreases like
+$h^{2.5\text{--}3}$, not $h^6$.
+\item \emph{Gradient.} On each level the derivative of $T_h$ with respect to
+every mesh node (envelope theorem, closed form per element), contracted with
+a node velocity field per polygon vertex: its mean value coordinate
+\cite{Floater03} (the hat function on the boundary, smooth inside, the
+fields add up to $1$ and reproduce $x$). This is the exact derivative of $T_h$
+for a mesh moving with these fields; the levels are combined with the same
+weights. Translation and dilation identities ($\sum_jG_j=0$,
+$\sum_jG_j\cdot V_j=4T$) hold to $10^{-15}$.
+\item \emph{Accuracy} against exact values and high-accuracy lightning
+references (square, triangles, rectangles, random hulls, thin shapes):
+\begin{center}
+\begin{tabular}{lcc}
+ & 4 levels (default) & 5 levels\\\hline
+error in $T$ (relative) & $2\cdot10^{-14}$--$6\cdot10^{-5}$ & $\sim10^{-5}$\\
+error in the gradient & $1$--$4\cdot10^{-4}$ & $1\cdot10^{-5}$--$7\cdot10^{-5}$\\
+jumps of $T$ at remeshing (affine path) & $\le1.6\cdot10^{-5}$ & $\le3.5\cdot10^{-6}$\\
+time per polygon & 0.01--0.05\,s & $\sim4\times$
+\end{tabular}
+\end{center}
+The time hardly depends on the number of vertices (0.05\,s with the
+gradient for a 48-gon). Central differences agree with the gradient to
+$5\cdot10^{-5}$ (median), except where the step straddles a change of the
+coarse mesh. The tolerance of the evaluations is thus $\sim10^{-4}$, as for
+the loose lightning setting.
+\item \emph{Guards.} Vertices closer than $10^{-9}\,\mathrm{diam}$ are merged
+(the copies share the gradient; the support parametrization produces such
+vertices at corners); polygons whose coarse mesh would exceed 4000 nodes
+(very thin shapes) and non-finite results raise an error, which the toolbox
+treats as a failed evaluation.
+\end{itemize}
+
+\paragraph{Bitwise regression tests} (\texttt{tests/test\_regression.py},
+\texttt{BSCVT\_REGRESSION=1}). Before changing the toolbox for linear
+constraints, six short runs (standard and economical strategies, spheres and
+Delaunay refinement, normalization, \texttt{ConvexShapes}, a small torsion
+run) are recorded bit for bit, one reference file per Voronoi backend
+(\texttt{tests/data/regression\_\{native,python\}.txt}). The bits also depend
+on the number of BLAS threads, so the tests force one thread; they depend on
+the machine, hence are opt-in. They pass after every change below.
+
+\paragraph{Convex parametrizations compared}
+(\texttt{examples/user\_apt/param\_check.py}, FEM solver, no toolbox
+involved, 4 workers). The direct check above showed that the
+parametrization limits the lower side. Seven parametrizations of convex
+polygons (\texttt{convex\_param.py}, maps with derivatives):
+\begin{itemize}
+\item \texttt{hull12}: hulls of 12 points in $[-1,1]^2$ (L-BFGS-B);
+\item \texttt{support}$N$ \cite{Bogosel22}: $p\in\R^N$ approximates the
+support function at $\theta_i=2\pi i/N$; vertices
+$A_i=p_ir_i+q_it_i$, $q_i=(p_{i+1}-p_{i-1})/(2\sin h)$, $h=2\pi/N$, linear in
+$p$; convex iff $p_{i+1}+p_{i-1}-2\cos h\,p_i\ge0$ ($N$ linear inequalities;
+equality: a corner, where consecutive vertices coincide). SLSQP, box $[0,1]$;
+\item \texttt{gauge}$N$ \cite{Bogosel22}: $A_i=r_i/\gamma_i$ on fixed rays,
+the same inequalities on $\gamma$. SLSQP, box $[10^{-3},1]$;
+\item \texttt{snn}$m$ \cite{Martinet26}: gauge
+$p(u)=\beta\log\sum_{j=1}^m e^{w_j\cdot u}$, sampled at 96 directions;
+convex for all parameters ($2m+1$), no constraints, always $C^\infty$.
+L-BFGS-B, $w_j\in[-500,500]^2$, $\log\beta\in[\log10^{-3},\log10]$.
+\end{itemize}
+For 6 directions on the lower side (the slopes of the stadium curve at
+$x\approx0.3,\dots,0.9$) minimize $g=y-sx$, for 5 on the upper side (three
+slopes of the isosceles-triangle curve, the chords triangle--square and
+square--pentagon) maximize $g$; two starts per direction (the best sample of
+the 161-sample run and a random hull), converted to each parametrization.
+References: stadiums with 194-gon ends (within $3\cdot10^{-5}$), isosceles
+triangles, regular polygons. Only feasible iterates are recorded; every
+optimum passes the P\'olya--Makai bounds $1/3<TP^2/A^3<2/3$. Distance of
+the best $g$ to the reference, positive when short of it (lower side:
+$g-g_{\rm ref}$, upper side: $g_{\rm ref}-g$):
+\begin{center}
+\begin{tabular}{lccccccc}
+direction & hull12 & gauge24 & gauge48 & support24 & support48 & snn12 & snn24\\\hline
+low, $x\approx0.3$ & 0.0050 & 0.0297$^*$ & 0.0049 & 0.0005 & \textbf{0.0001} & 0.0024 & 0.0023\\
+low, $x\approx0.5$ & 0.0056 & 0.0162 & 0.0053 & 0.0016 & \textbf{0.0002} & 0.0017 & 0.0017\\
+low, $x\approx0.6$ & 0.0091 & 0.0169 & 0.0053 & 0.0026 & \textbf{0.0004} & 0.0016 & 0.0016\\
+low, $x\approx0.7$ & 0.0095 & 0.0161 & 0.0044 & 0.0037 & \textbf{0.0006} & 0.0012 & 0.0013\\
+low, $x\approx0.8$ & 0.0182 & 0.0134 & 0.0033 & 0.0047 & 0.0008 & 0.0007 & \textbf{0.0006}\\
+low, $x\approx0.9$ & 0.0297 & 0.0070 & 0.0017 & 0.0069 & 0.0017 & \textbf{0.0004} & \textbf{0.0004}\\
+up, $x\approx0.20$ & 0.0000 & 0.0000 & 0.0001 & 0.0366 & 0.0000 & 0.0013 & 0.0010\\
+up, $x\approx0.40$ & 0.0000 & 0.0000 & 0.0013 & 0.0268 & 0.0000 & 0.0029 & 0.0029\\
+up, $x\approx0.55$ & 0.0000 & 0.0000 & 0.0000 & 0.0003 & 0.0001 & 0.0029 & 0.0029\\
+up, chord 3--4 & $-0.0010$ & $-0.0010$ & $-0.0010$ & 0.0079 & $-0.0009$ & 0.0022 & 0.0024\\
+up, chord 4--5 & 0.0000 & 0.0004 & 0.0004 & 0.0028 & 0.0001 & 0.0021 & 0.0023\\\hline
+CPU time (22 runs) & 78\,s & 260\,s & 162\,s & 72\,s & 168\,s & 820\,s & 751\,s
+\end{tabular}
+\end{center}
+$^*$ collapsed to a degenerate shape near the origin.
+\begin{itemize}
+\item No computed shape lies below the stadium curve in any lower direction
+(consistent with stadiums as the lower boundary; not a proof).
+\item \texttt{support48} is the only parametrization within $10^{-3}$ of
+the references in all directions but $x\approx0.9$, where near-disks are
+optimal and the 96-gons of \texttt{snn} are closer to a disk. With $N=24$
+the support parametrization is good on the lower side but cannot form sharp
+triangles (the upper side at small $x$).
+\item The gauge parametrization represents corners exactly (upper side) but
+stays $3$--$5\cdot10^{-3}$ short on the lower side even with $N=48$.
+\item The network gives almost the same values for $m=12$ and $24$: the
+limit is the smoothness (rounded corners, a gap of $1$--$2\cdot10^{-3}$ on
+the lower side), not the number of neurons; it is also the slowest and
+reached the 150-iteration cap in 3 lower directions.
+\item On the triangle--square chord several parametrizations exceed the
+chord by $\approx10^{-3}$ with quadrilaterals (\cref{fig:param-check}): that
+part of the upper boundary is not the segment between the triangle and the
+square.
+\item In the support parametrization the perimeter $\sum|A_{i+1}-A_i|$ has
+a kink where consecutive vertices coincide ($A$ and $T$ do not); SLSQP
+converged in all directions nevertheless.
+\item Caveats: local optimization, two starts per direction, FEM tolerance
+$\sim10^{-4}$ in the gradient.
+\end{itemize}
+Conclusion: linear inequality constraints in the toolbox
+(\cref{sec:lincon}) and the support parametrization with $N\approx48$.
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=\textwidth]{figures/param_check.jpg}
+\caption{Comparison of parametrizations: optimal images per direction and
+parametrization with the stadium and isosceles-triangle curves (left) and
+the optimal shapes (right; rows: parametrizations, columns:
+directions).}\label{fig:param-check}
+\end{figure}
+
+%======================================================================
+\section{Linear constraints on the parameters}\label{sec:lincon}
+A problem may declare \texttt{lincon = (A, b)}: every sample satisfies
+$Ax_i\le b$ ($A\in\R^{q\times n}$, the same for all samples) in addition to
+the box $\ell\le x_i\le u$ (\texttt{FunctionProblem}, \texttt{UserFunction}
+and the wrappers accept it). With \texttt{lincon=None} every code path is
+unchanged bit for bit (the regression tests above).
+
+\paragraph{Feasible sets} (\texttt{bscvt/feasible.py}). All constraints
+are written $Gx\le h$ with $G=[A;I;-I]$.
+\begin{itemize}
+\item \texttt{qp(H, g, G, h, x0)}: $\min\frac12x^THx+g^Tx$, $Gx\le h$, $H$
+positive definite, by the primal active-set method (Nocedal--Wright,
+Alg.~16.3) from a feasible $x_0$, with a linearly independent working set and
+Bland's rule after a zero step (degenerate vertices: at a corner of a
+support function several constraints are active); the step is projected
+exactly onto the null space of the working set and rows in its span are
+never added (see the failures below). Least squares when the
+KKT matrix is numerically singular. About 1.3\,ms for $n=12$, 10\,ms for a
+projection with $n=48$.
+\item \texttt{Feasible(problem)}: \texttt{contains}, \texttt{max\_step}
+(largest $t\in[0,1]$ with $x+td$ feasible), \texttt{project} (Euclidean
+projection by \texttt{qp}), \texttt{center} (Chebyshev centre, an LP) and
+\texttt{sample} (hit-and-run chains started at the centre, $10n$ moves; with
+\texttt{lincon=None}: uniform in the box as before).
+\end{itemize}
+
+\paragraph{Where the algorithms changed} (only when \texttt{lincon} is set).
+\begin{itemize}
+\item \emph{Direct changes:} initial samples and \texttt{diagnose} /
+\texttt{check\_jacobian} use feasible samples (segments shortened by
+\texttt{max\_step}); \texttt{run} rejects an infeasible \texttt{X0};
+the SLSQP re-centering gets the linear constraints; the LPs of the batched
+re-centering get the rows of $A$; refinement candidates are tested for
+feasibility and projected from their parent sample.
+\item \emph{Per-sample QPs:} the bounded Levenberg--Marquardt step of the
+projection (2.7) and the Gauss--Newton steps of the linearized Lloyd method
+and of the batched re-centering are now
+$\min_d\frac12d^T(J^TJ+\mu I)d-r^TJd$ subject to $A(x+d)\le b$ and the box,
+solved by \texttt{qp} ($\mu\ge10^{-8}\,\mathrm{scale}$, since $J^TJ$ has rank 2).
+\item \emph{Algorithm 2 and the trust-region inner problem:} a new optimizer
+\texttt{active\_set\_lbfgs\_lin} (\texttt{active\_set\_lbfgs} is
+untouched) for $\min f(X)$ with $GX_i\le h_i$ per block $i$. Each block has
+a linearly independent working set $W_i$ and the projection $P_i$ onto the
+null space of its rows; direction $d=-PHPg$ ($H$ the L-BFGS inverse
+Hessian); search along the piecewise linear path
+$X_i+\min(t,t_i)d_i$, $t_i$ the largest feasible step of block $i$, which
+then adds its blocking constraint to $W_i$ (unless that row is numerically
+in the span of $W_i$: it is then constant along the face); Armijo
+backtracking on $t$. A block drops the constraint with the most negative
+multiplier when $-\lambda_{\min}>\|P_ig_i\|$. (A first version released
+relative to the largest projected gradient over all blocks and stalled.)
+\end{itemize}
+
+\paragraph{Validation} (\texttt{tests/test\_feasible.py},
+\texttt{test\_optim\_lin.py}, \texttt{test\_lincon.py}).
+\begin{itemize}
+\item \texttt{qp} and \texttt{active\_set\_lbfgs\_lin} against SLSQP and
+blockwise QPs: random QPs, separable and coupled nonlinear problems, and
+projections onto the support-function cone with $N=24$ (many active
+constraints); box-only problems agree with \texttt{active\_set\_lbfgs}.
+\item Identity map on a regular pentagon $\{Ax\le b\}$ (the diagram is the
+pentagon): for standard/spheres, standard/Delaunay and economical/Delaunay
+all samples stay feasible at every stage and the hull of the images is within
+1.5 sample spacings of the pentagon (Hausdorff distance).
+\item \texttt{TrDet(2)} with its box written as six inequalities inside a
+larger box, same initial samples, one refinement:
+\begin{center}
+\begin{tabular}{lcc}
+strategy & box (level $0\to1$) & inequalities (level $0\to1$)\\\hline
+standard & $20.46062\to19.44397$ & $20.46062\to19.44409$\\
+economical & $20.25305\to19.44803$ & $20.35799\to19.45974$
+\end{tabular}
+\end{center}
+(different optimizers on a nonconvex energy; final energies within 0.06\%).
+\item Support parametrization with $N=12$ and a cheap geometric map
+($4\pi A/P^2$, $A^2/(2\pi W)$): both strategies keep every sample feasible.
+\end{itemize}
+
+\paragraph{Cost at $N=48$ (measured before a diagram run).} With the same
+cheap map and $N=48$ (48 inequalities, 96 bound rows), the constrained
+Gauss--Newton steps of the linearized Lloyd method cost 50--70\,ms per sample:
+\texttt{qp} takes 100--190 iterations from $d=0$ and ends with 44--48
+active constraints (the step towards a distant centroid ends at a vertex of
+the feasible polytope), each iteration solving a dense KKT system. A
+warm start from the constraints active at $x_i$ does not help when the
+samples are interior. These QPs run serially in the main process. An
+economical run with $M_0=20$ and one refinement, with a map that costs
+nothing, took 672\,s and left samples infeasible (below); after the fixes
+it takes 328\,s ($20\to33$ samples; 175\,s and 151\,s for the two
+levels) and all samples are feasible to $1.6\cdot10^{-14}$. For comparison,
+one FEM evaluation of a 48-gon costs 0.05\,s. 
+\paragraph{Feasibility failures at $N=48$, and fixes.} The test problems
+above have few active constraints per sample; at $N=48$ the samples reach
+vertices of the feasible polytope (44--48 active constraints) and the
+Gauss--Newton matrices have condition numbers $\sim10^8$. Three failures
+appeared, each found by checking every evaluated point and every subproblem
+solution against the constraints:
+\begin{enumerate}
+\item \texttt{active\_set\_lbfgs\_lin} stopped with a singular
+working-set matrix: a blocking row numerically in the span of the working
+set had been added. Such rows are constant along the face and are no longer
+added.
+\item \texttt{qp}: with $\mathrm{cond}(H)\sim10^8$ the KKT solution
+satisfies $G_Wp=0$ only to $\sim10^{-8}$; dependent rows then looked
+blocking and entered the working set (53 rows of rank 48), the KKT matrix
+became singular, the iteration cap (1970) was reached, and the steps of the
+linearized Lloyd method violated the constraints by up to $5\cdot10^{-3}$
+(mostly rejected, but the accepted samples kept violations
+$\sim5\cdot10^{-9}$). Fix: $p$ is projected onto the null space of $G_W$
+(QR), and rows in the span of $G_W$ are not added. The captured QP now
+takes 48 iterations, is feasible to $10^{-18}$, and is a KKT point
+(stationarity $3\cdot10^{-8}$ relative, multipliers $\ge4.6$).
+After this fix 44 of 120 QPs of a linearized Lloyd run still reached the
+cap, at the solution: the KKT steps are round-off ($\sim5\cdot10^{-11}$),
+above the absolute step tolerance $10^{-12}$. A step whose predicted
+decrease is below $10^{-13}$ times the size of the objective now counts as
+zero; the captured case stops after 3 iterations at the same value, and no
+QP of that run reaches the cap (median 62 iterations, 50\,ms).
+\item \texttt{active\_set\_lbfgs\_lin}: for a block with a full working
+set ($n$ independent rows) the projected direction must vanish, but
+$v-QQ^Tv$ leaves round-off $\sim10^{-16}|v|$ with $|v|$ the (large) L-BFGS
+vector, and the rows of the working set are not in the step-length test;
+the samples drifted off their constraints ($3\cdot10^{-5}$ after one inner
+solve, $1.75\cdot10^{-4}$ after a run). Fix: zero direction for full
+working sets, projection applied twice otherwise. The captured inner
+problem is now feasible to $2\cdot10^{-15}$.
+\end{enumerate}
+The three captured cases are regression tests (\texttt{tests/data/}); each fails
+with the previous code.
+
 %======================================================================
 \section{Plan: user-supplied, possibly expensive functionals}\label{sec:plan-pde}
 \emph{Status: the interface (\texttt{UserFunction}, \texttt{diagnose},
@@ -1387,6 +1658,9 @@ box (the reflection argument is the same).
 \item Section 5: the evaluation of $F$ (polygon with 52 vertices, 50
 parameters) dominates for large $M$; the parameter-to-vertex map is linear and
 could be applied as a sparse/structured product.
+\item $(A,P,T)$ diagram with the support parametrization ($N=48$) in the
+toolbox, now that linear constraints are supported (\cref{sec:lincon});
+cost of \texttt{active\_set\_lbfgs\_lin} (Python loops over the blocks).
 \item Results are not bitwise reproducible across Voronoi backends (rounding
 differences are amplified by the nonconvex optimization); only statistically.
 \end{itemize}
@@ -1418,6 +1692,12 @@ J. Sci. Comput. 32(6):3548--3563, 2010.
 \bibitem{LiuEtAl09} Y.~Liu, W.~Wang, B.~L\'evy, F.~Sun, D.-M.~Yan, L.~Lu,
 C.~Yang, \emph{On centroidal Voronoi tessellation --- energy smoothness and
 fast computation}, ACM Trans. Graph. 28(4), 2009.
+\bibitem{Bogosel22} B.~Bogosel, \emph{Numerical shape optimization among
+convex sets}, arXiv:2203.06981, 2022.
+\bibitem{Martinet26} E.~Martinet, \emph{Parametrizing convex sets using
+sublinear neural networks}, arXiv:2605.03520, 2026.
+\bibitem{Floater03} M.~S.~Floater, \emph{Mean value coordinates}, Comput.\
+Aided Geom.\ Design 20(1):19--27, 2003.
 \end{thebibliography}
 
 \end{document}

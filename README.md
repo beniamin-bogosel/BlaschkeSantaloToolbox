@@ -153,6 +153,34 @@ interchangeable solvers (`run.py --solver lightning|freefem`):
   the exact derivative of the discrete T. T to ~1e-5, 0.1–0.3 s per
   evaluation. The executable is found on the PATH or through the `FREEFEM`
   variable; its tests are skipped without FreeFEM.
+* **fem** (`fem_torsion.py`, numpy/scipy only): P1 elements on a quality
+  coarse mesh and three midpoint refinements, Richardson extrapolation in the
+  mesh size from the last three levels; the gradient is the exact derivative
+  of the discrete T (mesh moved by mean value coordinates), extrapolated with
+  the same weights. T to ~1e-5, gradient to ~1e-4, 0.01–0.05 s per polygon
+  almost independently of the number of vertices (the choice for 24–64-gons).
+
+`examples/user_apt/convex_param.py` has three other parametrizations of
+convex polygons (discrete support and gauge functions [8], sublinear networks
+[9]); `param_check.py` compares them on the boundary of the (A, P, T) diagram
+(see the notes): the support function with N ≈ 48 is the closest on both
+sides, and needs linear constraints.
+
+### Linear constraints on the parameters
+
+Besides the box, a problem may require `A x ≤ b` for every sample:
+
+```python
+p = bscvt.UserFunction(f, n=48, lb=0, ub=1, lincon=(A, b), n_jobs=4)
+```
+
+(also `FunctionProblem(..., lincon=(A, b))`). Every algorithm then keeps the
+samples feasible: feasible random samples (hit-and-run), exact per-sample
+QPs in the projection and Gauss–Newton steps, constrained re-centering and
+refinement, and `active_set_lbfgs_lin` (block-separable linear constraints)
+for Algorithm 2 and the trust-region steps; see `bscvt/feasible.py`. Without
+`lincon` nothing changes. The per-sample QPs are dense and run in the main
+process: for n ≈ 48 they currently cost tens of ms per sample and step.
 
 Things to know:
 
@@ -181,7 +209,8 @@ Things to know:
 | `bscvt.geometry` | area, perimeter, polar moment of polygons with vertex gradients |
 | `bscvt.voronoi` | Voronoi cells clipped to a rectangle; exact areas, centroids, CVT energy and gradient |
 | `bscvt.objective` | `CVTObjective`: H = G ∘ F and its gradient (Algorithm 2) |
-| `bscvt.optim` | `active_set_lbfgs`: bound-constrained projected two-metric L-BFGS |
+| `bscvt.optim` | `active_set_lbfgs`: bound-constrained projected two-metric L-BFGS; `active_set_lbfgs_lin`: block-separable linear constraints |
+| `bscvt.feasible` | `Feasible` (box + `A x ≤ b`: membership, steps, projection, sampling) and the active-set QP solver `qp` |
 | `bscvt.projection` | batched projection (2.7) (bounded Levenberg–Marquardt), re-centering (4.1) |
 | `bscvt.lloyd` | Algorithm 1 (Lloyd with projection) |
 | `bscvt.refine` | refinement around samples (spheres) or at Delaunay edge midpoints |
@@ -272,10 +301,20 @@ initializations and the reference tests are skipped.
    2074–2094, 2019.
 7. P. D. Brubeck, Y. Nakatsukasa, L. N. Trefethen, *Vandermonde with Arnoldi*,
    SIAM Review 63(2), 405–415, 2021.
+8. B. Bogosel, *Numerical shape optimization among convex sets*,
+   arXiv:2203.06981, 2022.
+9. E. Martinet, *Parametrizing convex sets using sublinear neural networks*,
+   arXiv:2605.03520, 2026.
 
 ## Tests
 
     pytest
+
+Bitwise regression tests of short runs (opt-in, machine-dependent; one
+reference file per Voronoi backend in `tests/data/`):
+
+    BSCVT_REGRESSION=1 pytest tests/test_regression.py
+    BSCVT_REGRESSION=1 BSCVT_DISABLE_NATIVE=1 pytest tests/test_regression.py
 
 ## Authors
 

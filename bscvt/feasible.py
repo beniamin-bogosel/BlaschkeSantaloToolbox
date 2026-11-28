@@ -51,13 +51,20 @@ def qp(H, g, G, h, x0, W0=(), maxiter=None, tol=1e-12):
             except np.linalg.LinAlgError:          # (numerically) singular: least squares
                 sol = np.linalg.lstsq(K, rhs, rcond=None)[0]
             p, lam = sol[:n], sol[n:]          # H p + gx + G_W' lam = 0
+            Qw = np.linalg.qr(GW.T)[0]
+            p = p - Qw @ (Qw.T @ p)            # G_W p = 0 exactly (ill-conditioned H)
         else:
             try:
                 p = np.linalg.solve(H, -gx)
             except np.linalg.LinAlgError:
                 p = np.linalg.lstsq(H, -gx, rcond=None)[0]
             lam = np.zeros(0)
-        if np.linalg.norm(p) <= tol * max(1.0, np.linalg.norm(x)):
+        # p ~ 0: absolutely, or its predicted decrease is round-off relative
+        # to the size of the objective (ill-conditioned H: p is noise)
+        Hx = H @ x
+        dec = -(gx @ p + 0.5 * p @ (H @ p))
+        fscale = 0.5 * abs(x @ Hx) + abs(g @ x) + 1e-300
+        if np.linalg.norm(p) <= tol * max(1.0, np.linalg.norm(x)) or dec <= 1e-13 * fscale:
             if k == 0 or lam.min() >= -tol * max(1.0, np.abs(lam).max()):
                 return x, W, lam, it
             neg = np.flatnonzero(lam < 0)
@@ -69,6 +76,10 @@ def qp(H, g, G, h, x0, W0=(), maxiter=None, tol=1e-12):
         inW = np.zeros(m, bool)
         inW[W] = True
         blk = (~inW) & (Gp > tol * scale * np.linalg.norm(p))
+        if k and blk.any():                    # rows in span(G_W') are constant along
+            Gb = G[blk]                        # the face (rate = round-off): not blocking
+            dep = np.linalg.norm(Gb - (Gb @ Qw) @ Qw.T, axis=1) <= 1e-10 * scale[blk]
+            blk[np.flatnonzero(blk)[dep]] = False
         alpha, j = 1.0, -1
         if blk.any():
             ratios = np.where(blk, np.maximum(slack, 0.0) / np.where(blk, Gp, 1.0), np.inf)

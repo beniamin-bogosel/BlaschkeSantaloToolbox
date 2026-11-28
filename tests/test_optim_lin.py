@@ -109,3 +109,32 @@ def test_box_only_agrees_with_active_set_lbfgs():
     r2 = active_set_lbfgs(fun, np.zeros(M * n), -0.5, 0.5, maxiter=2000, gtol=1e-10)
     assert abs(r1["f"] - r2["f"]) < 1e-9 * max(1, abs(r2["f"]))
     assert np.allclose(r1["x"], r2["x"], atol=1e-5)
+
+
+def test_dependent_blocking_row_not_added():
+    # a row in the span of the working set is constant along the face and
+    # must not enter it (singular R -> LinAlgError in the multipliers before)
+    from bscvt.optim import _Block
+    G = np.array([[1.0, 0, 0], [0, 1.0, 0], [1.0, 1.0, 0], [0, 0, 1.0]])
+    b = _Block()
+    b.set([0, 1], G)
+    assert not b.add(2, G) and b.W == [0, 1]
+    assert b.add(3, G) and b.W == [0, 1, 3]
+    lam = b.multipliers(np.array([-1.0, -2.0, -3.0]))
+    assert np.allclose(lam, [1.0, 2.0, 3.0])
+
+
+def test_trust_region_inner_problem_stays_feasible():
+    # captured trust-region inner problem (support function, N = 48, M = 20):
+    # blocks reach full working sets (vertices); before the fix the round-off
+    # of the projection, relative to the L-BFGS vector, moved such blocks off
+    # their constraints (violation 3e-5 after 100 iterations).
+    import os
+    from bscvt.economical import _ModelObjective
+    c = np.load(os.path.join(os.path.dirname(__file__), "data", "tr_inner_support48.npz"))
+    G, H, X0 = c["G"], c["H"], c["X0"]
+    model = _ModelObjective(c["Y"], c["J"], tuple(c["box"]))
+    f0 = model(X0.ravel())[0]
+    r = active_set_lbfgs_lin(model, X0, G, H, m=int(c["m"]), maxiter=int(c["maxiter"]))
+    assert (r["x"].reshape(X0.shape) @ G.T - H).max() <= 1e-12
+    assert r["f"] < f0
