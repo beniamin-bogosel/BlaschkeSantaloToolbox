@@ -46,7 +46,14 @@ def project(problem, X0, C, eps=1e-3, maxit=100, gtol=1e-14, ftol=1e-12,
     C = np.asarray(C, dtype=float)
     M, n = X.shape
     lb, ub = _bounds(problem, n)
-    X = np.clip(X, lb, ub)
+    lincon = getattr(problem, "lincon", None)
+    if lincon is None:
+        X = np.clip(X, lb, ub)
+    else:
+        from .feasible import Feasible, qp
+        feas = Feasible(problem)
+        X = feas.project(X)
+        Gl, hl = feas._Gh()
     if anchor == "start":
         XA = X.copy()
     elif anchor == "center":
@@ -75,10 +82,18 @@ def project(problem, X0, C, eps=1e-3, maxit=100, gtol=1e-14, ftol=1e-12,
         pg = np.where(fix, 0.0, g)
         conv = np.abs(pg).max(1) <= gtol
         H = np.einsum("mkn,mkl->mnl", Ja, Ja) + (eps2 + la)[:, None, None] * I
-        H = np.where(fix[:, :, None] | fix[:, None, :], 0.0, H)
-        H[:, diag, diag] += fix
-        dx = -np.linalg.solve(H, pg[..., None])[..., 0]
-        Xn = np.clip(Xa + dx, lb, ub)
+        if lincon is None:
+            H = np.where(fix[:, :, None] | fix[:, None, :], 0.0, H)
+            H[:, diag, diag] += fix
+            dx = -np.linalg.solve(H, pg[..., None])[..., 0]
+            Xn = np.clip(Xa + dx, lb, ub)
+        else:                                 # exact QP over the feasible set, from dx = 0
+            conv = np.zeros(len(act), bool)
+            dx = np.zeros_like(Xa)
+            for a in range(len(act)):
+                dx[a] = qp(H[a], g[a], Gl, hl - Gl @ Xa[a], np.zeros(n))[0]
+            conv = np.abs(dx).max(1) <= xtol
+            Xn = Xa + dx
         rn, Jn, fn = evaluate(Xn, C[act], XA[act])
         acc = (fn < fa) & ~conv
         ia = act[acc]
@@ -94,6 +109,16 @@ def project(problem, X0, C, eps=1e-3, maxit=100, gtol=1e-14, ftol=1e-12,
     return X
 
 
+def _lin_constraints(lincon, n_extra=0):
+    """SLSQP constraint dicts for A x <= b (x = first n entries of z)."""
+    if lincon is None:
+        return []
+    A, b = np.asarray(lincon[0], float), np.asarray(lincon[1], float)
+    Az = np.c_[A, np.zeros((len(b), n_extra))]
+    n = A.shape[1]
+    return [dict(type="ineq", fun=lambda z: b - A @ z[:n], jac=lambda z: -Az)]
+
+
 def _recenter_one_p(problem, x0, y0, lb, ub, xc, hw, p, maxiter):
     def obj(x):
         z = (x - xc) / hw
@@ -103,7 +128,8 @@ def _recenter_one_p(problem, x0, y0, lb, ub, xc, hw, p, maxiter):
     cons = dict(type="eq",
                 fun=lambda x: problem.F(x[None])[0] - y0,
                 jac=lambda x: problem.F_and_jac(x[None])[1][0])
-    r = minimize(obj, x0, jac=True, method="SLSQP", constraints=[cons],
+    r = minimize(obj, x0, jac=True, method="SLSQP",
+                 constraints=[cons] + _lin_constraints(getattr(problem, "lincon", None)),
                  bounds=list(zip(lb, ub)), options=dict(maxiter=maxiter, ftol=1e-12))
     return r.x
 
@@ -120,6 +146,7 @@ def _recenter_one_inf(problem, x0, y0, lb, ub, xc, hw, maxiter):
             dict(type="ineq",
                  fun=lambda z: np.r_[z[n] - (z[:n] - xc) / hw, z[n] + (z[:n] - xc) / hw],
                  jac=lambda z: np.r_[np.c_[-I, one], np.c_[I, one]])]
+    cons += _lin_constraints(getattr(problem, "lincon", None), n_extra=1)
     e = np.r_[np.zeros(n), 1.0]
     r = minimize(lambda z: (z[n], e), z0, jac=True, method="SLSQP",
                  constraints=cons, bounds=list(zip(lb, ub)) + [(0.0, 1.0)],
@@ -142,6 +169,10 @@ def recenter(problem, X, p=np.inf, tol=1e-10, maxiter=200):
     out = X.copy()
     moved = np.zeros(M, bool)
     Y = problem.F(X)
+    lincon = getattr(problem, "lincon", None)
+    if lincon is not None:
+        from .feasible import Feasible
+        feas = Feasible(problem)
     for i in range(M):
         try:
             if np.isinf(p):
@@ -151,6 +182,8 @@ def recenter(problem, X, p=np.inf, tol=1e-10, maxiter=200):
         except (ValueError, np.linalg.LinAlgError):
             continue
         x = np.clip(x, lb, ub)
+        if lincon is not None and not feas.contains(x[None])[0]:
+            continue                          # SLSQP returned an infeasible point
         if (np.linalg.norm(problem.F(x[None])[0] - Y[i]) <= tol
                 and np.max(np.abs((x - xc) / hw))
                 < np.max(np.abs((X[i] - xc) / hw)) - 1e-12):

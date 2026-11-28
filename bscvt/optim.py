@@ -138,3 +138,206 @@ def active_set_lbfgs(fun, x0, lb, ub, m=15, maxiter=1000, maxfev=None,
     return dict(x=x, f=f, g=g, nit=len(hist) - 1, nfev=nfev,
                 history=np.array(hist), message=message,
                 time=time.perf_counter() - t0)
+
+
+# ---------------------------------------------------------------------------
+# Block-separable linear inequality constraints
+# ---------------------------------------------------------------------------
+
+def _two_loop_full(q, pairs):
+    """L-BFGS inverse Hessian (full space) applied to q; None without pairs."""
+    alphas, used = [], []
+    for s, y in reversed(pairs):
+        sy = s @ y
+        if sy <= 1e-12 * np.linalg.norm(s) * np.linalg.norm(y):
+            continue
+        a = (s @ q) / sy
+        q = q - a * y
+        alphas.append(a)
+        used.append((s, y, sy))
+    if not used:
+        return None, None
+    s, y, sy = used[0]
+    gamma = sy / (y @ y)
+    r = gamma * q
+    for (s, y, sy), a in zip(reversed(used), reversed(alphas)):
+        r = r + s * (a - (y @ r) / sy)
+    return r, gamma
+
+
+class _Block:
+    """Working set of one block: active constraint indices, orthonormal basis
+    Q of span(G_W^T) and R (G_W^T = Q R)."""
+    __slots__ = ("W", "Q", "R")
+
+    def __init__(self):
+        self.W, self.Q, self.R = [], None, None
+
+    def set(self, W, G):
+        self.W = list(W)
+        if self.W:
+            self.Q, self.R = np.linalg.qr(G[self.W].T)
+        else:
+            self.Q = self.R = None
+
+    def project(self, v):
+        return v if self.Q is None else v - self.Q @ (self.Q.T @ v)
+
+    def multipliers(self, g):
+        """lambda with g + G_W^T lambda = 0 (least squares)."""
+        return -np.linalg.solve(self.R, self.Q.T @ g)
+
+
+def active_set_lbfgs_lin(fun, X0, G, Hrhs, m=15, maxiter=1000, maxfev=None, gtol=1e-10,
+                         ftol=0.0, c1=1e-4, stall_tol=1e-14, stall_iters=20,
+                         callback=None, verbose=0, print_every=50):
+    """min f(X) over X (M, n) subject to  G X_i <= Hrhs_i  for every block
+    (row) i: G (q, n) common, Hrhs (q,) or (M, q). X0 must be feasible.
+    fun(x) -> (f, g) with x = X.ravel().
+
+    Active-set method with an L-BFGS metric:
+      * per block a linearly independent working set W_i of active
+        constraints; P_i = projection onto their null space;
+      * direction d = -P H P g (H: L-BFGS inverse Hessian on the full space),
+        a descent direction whenever P g != 0;
+      * search along the piecewise linear path X_i + min(t, t_i) d_i, t_i the
+        largest feasible step of block i (blocks stop at the first constraint
+        they hit, which then enters W_i), Armijo backtracking on t;
+      * a block releases the constraint with the most negative multiplier
+        when -lambda_min exceeds the norm of its projected gradient.
+    Stops when every block is stationary with non-negative multipliers.
+    Returns dict(x, f, g, nit, nfev, history, message, time, active).
+    """
+    X = np.array(X0, float)
+    M, n = X.shape
+    q = G.shape[0]
+    Hr = np.broadcast_to(np.asarray(Hrhs, float), (M, q))
+    gscale = np.maximum(np.linalg.norm(G, axis=1), 1e-300)
+    t0 = time.perf_counter()
+    f, g = fun(X.ravel())
+    g = g.reshape(M, n)
+    nfev = 1
+    blocks = [_Block() for _ in range(M)]
+    tol_act = 1e-10 * np.maximum(1.0, np.abs(Hr))
+    slack = Hr - X @ G.T
+    for i in range(M):                                  # initial working sets
+        W = []
+        for j in np.flatnonzero(slack[i] <= tol_act[i]):
+            cand = G[W + [j]]
+            if np.linalg.matrix_rank(cand, tol=1e-10 * np.abs(cand).max()) == len(W) + 1:
+                W.append(int(j))
+            if len(W) == n:
+                break
+        blocks[i].set(W, G)
+    pairs = deque(maxlen=m)
+    hist = []
+    message = "maximum number of iterations reached"
+    nstall = 0
+    gamma_prev = None
+
+    def projected(V):
+        return np.array([b.project(v) for b, v in zip(blocks, V)])
+
+    for k in range(maxiter):
+        Pg = projected(g)
+        pgn = np.abs(Pg).max()
+        hist.append((k, f, pgn, nfev, time.perf_counter() - t0))
+        if callback is not None:
+            callback(k, X.ravel(), f, g.ravel())
+        if verbose and k % print_every == 0:
+            print(f"  it {k:5d}  f = {f:.10f}  |Pg|_inf = {pgn:.3e}  nfev = {nfev}")
+        # release constraints of stationary blocks with negative multipliers
+        bn = np.abs(Pg).max(1)
+        released = False
+        for i in range(M):
+            b = blocks[i]
+            if b.W:
+                # release when the most negative multiplier dominates the
+                # projected gradient of the block (moving off that constraint
+                # then decreases f faster than moving on the face)
+                lam = b.multipliers(g[i])
+                lam_tol = 1e-12 * max(1.0, np.abs(g[i]).max())
+                if lam.min() < -max(lam_tol, bn[i]):
+                    W = list(b.W)
+                    W.pop(int(np.argmin(lam)))
+                    b.set(W, G)
+                    released = True
+        if released:
+            Pg = projected(g)
+            pgn = np.abs(Pg).max()
+        elif pgn <= gtol:
+            message = "KKT point (projected gradient below gtol)"
+            break
+        if maxfev is not None and nfev >= maxfev:
+            message = "maximum number of function evaluations reached"
+            break
+        r, gamma = _two_loop_full(Pg.ravel(), pairs)
+        if r is None:
+            gamma = gamma_prev if gamma_prev is not None else 1.0 / max(pgn, 1e-12)
+            r = gamma * Pg.ravel()
+        else:
+            gamma_prev = gamma
+        D = -projected(r.reshape(M, n))
+        dec0 = np.sum(g * D)
+        if not dec0 < 0:                                # safeguard: steepest descent on the faces
+            D = -gamma * Pg
+            dec0 = np.sum(g * D)
+            if not dec0 < 0:
+                message = "no descent direction"
+                break
+        # per-block maximal steps and blocking constraints
+        rate = D @ G.T                                  # (M, q)
+        slack = np.maximum(Hr - X @ G.T, 0.0)
+        inW = np.zeros((M, q), bool)
+        for i, b in enumerate(blocks):
+            inW[i, b.W] = True
+        blk = (~inW) & (rate > 1e-14 * gscale * np.linalg.norm(D, axis=1, keepdims=True))
+        with np.errstate(divide="ignore", invalid="ignore"):
+            ratios = np.where(blk, slack / np.where(blk, rate, 1.0), np.inf)
+        tmax = ratios.min(1)
+        jblk = ratios.argmin(1)
+        t = 1.0
+        accepted = False
+        for _ in range(40):
+            tt = np.minimum(t, tmax)
+            Xt = X + tt[:, None] * D
+            dec = np.sum(g * (Xt - X))
+            if dec >= 0:
+                t *= 0.5
+                continue
+            ft, gt = fun(Xt.ravel())
+            nfev += 1
+            if ft <= f + c1 * dec:
+                accepted = True
+                break
+            t *= 0.5
+        if not accepted:
+            if pairs:
+                pairs.clear()
+                gamma_prev = None
+                continue
+            message = "line search failed"
+            break
+        gt = gt.reshape(M, n)
+        for i in np.flatnonzero(tt >= tmax - 1e-15):    # blocks that reached a constraint
+            if np.isfinite(tmax[i]):
+                b = blocks[i]
+                if len(b.W) < n:
+                    b.set(b.W + [int(jblk[i])], G)
+        s, y = (Xt - X).ravel(), (gt - g).ravel()
+        if s @ y > 1e-12 * np.linalg.norm(s) * np.linalg.norm(y):
+            pairs.append((s, y))
+        df = f - ft
+        X, f, g = Xt, ft, gt
+        if ftol > 0 and df <= ftol * max(1.0, abs(f)):
+            message = "relative decrease below ftol"
+            break
+        nstall = nstall + 1 if df <= stall_tol * max(1.0, abs(f)) else 0
+        if nstall >= stall_iters:
+            message = "stalled (no decrease at machine precision)"
+            break
+    Pg = projected(g)
+    hist.append((len(hist), f, np.abs(Pg).max(), nfev, time.perf_counter() - t0))
+    return dict(x=X.ravel(), f=f, g=g.ravel(), nit=len(hist) - 1, nfev=nfev,
+                history=np.array(hist), message=message, time=time.perf_counter() - t0,
+                active=[list(b.W) for b in blocks])

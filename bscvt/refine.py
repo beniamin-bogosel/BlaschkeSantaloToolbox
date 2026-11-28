@@ -45,14 +45,23 @@ def refine_spheres(problem, X, nadd=5, factor=0.25, smin=1e-3, rotate=False,
         th = np.broadcast_to(th, (M, nadd))
     dirs = np.stack([np.cos(th), np.sin(th)], -1)          # (M,nadd,2)
     Z = X[:, None, :] + r[:, None, None] * np.einsum("mnl,mjl->mjn", W, dirs)
-    inside = np.all((Z >= lb) & (Z <= ub), axis=2)
+    lincon = getattr(problem, "lincon", None)
+    if lincon is None:
+        inside = np.all((Z >= lb) & (Z <= ub), axis=2)
+    else:
+        from .feasible import Feasible
+        feas = Feasible(problem)
+        inside = feas.contains(Z.reshape(-1, n)).reshape(Z.shape[:2])
     adm = inside & ok[:, None]
     new = Z[adm]
     info = dict(n_full_rank=int(ok.sum()), n_inside=len(new))
     if outside == "project":
         sel = ~inside & ok[:, None]
         if sel.any():
-            Zc = np.clip(Z[sel], lb, ub)
+            if lincon is None:
+                Zc = np.clip(Z[sel], lb, ub)
+            else:                             # projection, started from the sample itself
+                Zc = feas.project(Z[sel], np.broadcast_to(X[:, None, :], Z.shape)[sel])
             target = (Y[:, None, :] + r[:, None, None] * dirs)[sel]
             Zp = project(problem, Zc, target, maxit=proj_maxit)
             dist = np.linalg.norm(problem.F(Zp) - target, axis=1)

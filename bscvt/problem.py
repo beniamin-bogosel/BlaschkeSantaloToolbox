@@ -28,6 +28,7 @@ class Problem:
     n = None
     lb = 0.0
     ub = 1.0
+    lincon = None          # optional (A, b): linear constraints A x <= b on every sample
     box = None
     name = "problem"
     fd_step = 1e-6
@@ -61,7 +62,11 @@ class Problem:
         return lb, ub
 
     def sample(self, M, rng=None):
-        """Uniform random samples in X (override for other distributions)."""
+        """Uniform random samples in X (override for other distributions);
+        with linear constraints: hit-and-run samples (bscvt.feasible)."""
+        if self.lincon is not None:
+            from .feasible import Feasible
+            return Feasible(self).sample(M, rng)
         rng = np.random.default_rng(rng)
         lb, ub = self.bounds()
         return lb + (ub - lb) * rng.random((M, self.n))
@@ -78,8 +83,9 @@ class FunctionProblem(Problem):
     """
 
     def __init__(self, F, n, lb=0.0, ub=1.0, jac=None, box=None,
-                 vectorized=True, name="function"):
+                 vectorized=True, name="function", lincon=None):
         self._F, self._jac = F, jac
+        self.lincon = lincon
         self.n, self.lb, self.ub, self.box = n, lb, ub, box
         self.vectorized, self.name = vectorized, name
 
@@ -103,7 +109,12 @@ def check_jacobian(problem, M=5, h=1e-6, rng=0):
     at M random samples (away from the bounds)."""
     lb, ub = problem.bounds()
     rng = np.random.default_rng(rng)
-    X = lb + (ub - lb) * (0.1 + 0.8 * rng.random((M, problem.n)))
+    if problem.lincon is None:
+        X = lb + (ub - lb) * (0.1 + 0.8 * rng.random((M, problem.n)))
+    else:                                     # feasible, away from the constraints
+        from .feasible import Feasible
+        Fs = Feasible(problem)
+        X = Fs.center + 0.8 * (Fs.sample(M, rng) - Fs.center)
     _, J = problem.F_and_jac(X)
     Jfd = np.empty_like(J)
     for k in range(problem.n):
@@ -148,6 +159,7 @@ class ScaledProblem(Problem):
         self._lo = np.array([x0, y0])
         self._size = np.array([x1 - x0, y1 - y0])
         self.n, self.lb, self.ub = base.n, base.lb, base.ub
+        self.lincon = getattr(base, "lincon", None)
         self.box = (0.0, 1.0, 0.0, 1.0)
         self.name = getattr(base, "name", "problem") + " (normalized)"
 

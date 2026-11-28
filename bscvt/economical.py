@@ -47,13 +47,18 @@ def _spacing(Y):
     return float(np.median(cKDTree(Y).query(Y, k=2)[0][:, 1]))
 
 
-def gauss_newton_step(J, r, lo, hi, mu=1e-10, passes=5):
+def gauss_newton_step(J, r, lo, hi, mu=1e-10, passes=5, lin=None):
     """Steps d (M, n) approximately minimizing |J_i d_i - r_i|^2 + mu |d_i|^2
     subject to lo <= d <= hi, for all samples at once.
 
     Minimum-norm solution of the (damped) normal equations on the free
     variables; variables leaving [lo, hi] are fixed at the bound and the step
-    is recomputed (a few passes of an active-set strategy)."""
+    is recomputed (a few passes of an active-set strategy).
+    lin = (A, S): additional linear constraints A d_i <= S_i (S: (M, q), the
+    slacks b - A x_i); each step is then the exact solution of a small QP
+    (bscvt.feasible.qp, started from d = 0, which must be feasible)."""
+    if lin is not None:
+        return _gauss_newton_step_lin(J, r, lo, hi, mu, *lin)
     M, k, n = J.shape
     d = np.zeros((M, n))
     free = np.ones((M, n), bool)
@@ -74,6 +79,34 @@ def gauss_newton_step(J, r, lo, hi, mu=1e-10, passes=5):
         d = np.clip(d, lo, hi)
         free &= ~out
     return np.clip(d, lo, hi)
+
+
+def _gauss_newton_step_lin(J, r, lo, hi, mu, A, S):
+    from .feasible import qp
+    M, k, n = J.shape
+    lo = np.broadcast_to(lo, (M, n))
+    hi = np.broadcast_to(hi, (M, n))
+    I = np.eye(n)
+    G = np.vstack([A, I, -I])
+    d = np.zeros((M, n))
+    for i in range(M):
+        scale = np.sum(J[i] * J[i])
+        if not np.isfinite(scale) or scale == 0:
+            continue
+        H = J[i].T @ J[i] + max(mu, 1e-8) * scale * I       # rank-2 J'J: keep H well conditioned
+        g = -J[i].T @ r[i]
+        h = np.r_[np.maximum(S[i], 0.0), hi[i], -lo[i]]
+        d[i] = qp(H, g, G, h, np.zeros(n))[0]
+    return np.clip(d, lo, hi)
+
+
+def _lin(problem, X):
+    """(A, slacks b - A x_i) for gauss_newton_step, or None."""
+    lc = getattr(problem, "lincon", None)
+    if lc is None:
+        return None
+    A, b = np.asarray(lc[0], float), np.asarray(lc[1], float)
+    return A, b - X @ A.T
 
 
 # ---------------------------------------------------------------------------
@@ -98,7 +131,7 @@ def lloyd_linearized(problem, X0, box=None, maxiter=50, tol=1e-4, delta0=0.25,
         c = v["centroid"]
         lo = np.maximum(lb - X, -lim[:, None])
         hi = np.minimum(ub - X, lim[:, None])
-        d = gauss_newton_step(J, c - Y, lo, hi)
+        d = gauss_newton_step(J, c - Y, lo, hi, lin=_lin(problem, X))
         Xn = np.clip(X + d, lb, ub)
         Yn, Jn = problem.F_and_jac(Xn)
         ok = _inside(Yn, box) & (np.linalg.norm(Yn - c, axis=1)
@@ -178,8 +211,16 @@ def cvt_trust_region(problem, X0, box=None, maxiter=50, inner_iters=100,
         lo = np.maximum(lb - X, -delta[:, None])
         hi = np.minimum(ub - X, delta[:, None])
         model = _ModelObjective(Y, J, box)
-        r = active_set_lbfgs(model, np.zeros(M * n), lo.ravel(), hi.ravel(),
-                             m=m, maxiter=inner_iters)
+        lc = getattr(problem, "lincon", None)
+        if lc is None:
+            r = active_set_lbfgs(model, np.zeros(M * n), lo.ravel(), hi.ravel(),
+                                 m=m, maxiter=inner_iters)
+        else:                                 # A (x_i + d_i) <= b and the box/trust radius
+            from .optim import active_set_lbfgs_lin
+            Al, bl = np.asarray(lc[0], float), np.asarray(lc[1], float)
+            Gl = np.vstack([Al, np.eye(n), -np.eye(n)])
+            Hl = np.c_[np.maximum(bl - X @ Al.T, 0.0), hi, -lo]
+            r = active_set_lbfgs_lin(model, np.zeros((M, n)), Gl, Hl, m=m, maxiter=inner_iters)
         d = r["x"].reshape(M, n)
         pred = G - r["f"]
         if not np.isfinite(pred) or pred <= 0:
@@ -274,11 +315,17 @@ def recenter_batched(problem, X, rounds=3, restore=3, threshold=0.9, delta=0.25,
     Iz = np.diag(1.0 / hw)
     A_ub = np.r_[np.c_[Iz, -np.ones(n)], np.c_[-Iz, -np.ones(n)]]
     cobj = np.r_[np.zeros(n), 1.0]
+    lincon = getattr(problem, "lincon", None)
+    if lincon is not None:                    # A (x + d) <= b  ->  A d <= b - A x
+        Al, bl = np.asarray(lincon[0], float), np.asarray(lincon[1], float)
+        A_ub = np.r_[A_ub, np.c_[Al, np.zeros(len(bl))]]
     for _ in range(rounds):
         Xn = Xc.copy()
         for a in range(len(idx)):
             x = Xc[a]
             b_ub = np.r_[-(x - xc) / hw, (x - xc) / hw]
+            if lincon is not None:
+                b_ub = np.r_[b_ub, bl - Al @ x]
             bnds = [(max(lb[j] - x[j], -step), min(ub[j] - x[j], step))
                     for j in range(n)] + [(0.0, None)]
             lp = linprog(cobj, A_ub=A_ub, b_ub=b_ub, A_eq=np.c_[Jc[a], np.zeros(2)],
@@ -290,7 +337,7 @@ def recenter_batched(problem, X, rounds=3, restore=3, threshold=0.9, delta=0.25,
         Xc[ok], Yc[ok], Jc[ok] = Xn[ok], Yn[ok], Jn[ok]
         step *= 0.5
     for _ in range(restore):
-        d = gauss_newton_step(Jc, Yt - Yc, lb - Xc, ub - Xc)
+        d = gauss_newton_step(Jc, Yt - Yc, lb - Xc, ub - Xc, lin=_lin(problem, Xc))
         Xn = np.clip(Xc + d, lb, ub)
         Yn, Jn = problem.F_and_jac(Xn)
         ok = np.all(np.isfinite(Yn), axis=1) & (

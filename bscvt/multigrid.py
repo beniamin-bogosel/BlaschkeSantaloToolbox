@@ -43,8 +43,18 @@ def optimize(problem, X, box, lloyd_iters=50, alg2_iters=1000, m=15,
         info["lloyd_nit"] = rl["nit"]
         info["lloyd_history"] = rl["history"]
     obj = CVTObjective(problem, X.shape[0], box)
-    r = active_set_lbfgs(obj, X.ravel(), problem.lb, problem.ub, m=m,
-                         maxiter=alg2_iters, verbose=verbose, print_every=200)
+    lc = getattr(problem, "lincon", None)
+    if lc is None:
+        r = active_set_lbfgs(obj, X.ravel(), problem.lb, problem.ub, m=m,
+                             maxiter=alg2_iters, verbose=verbose, print_every=200)
+    else:                                     # linear constraints: active-set method
+        from .optim import active_set_lbfgs_lin
+        lb, ub = problem.bounds()
+        n = X.shape[1]
+        G = np.vstack([np.asarray(lc[0], float), np.eye(n), -np.eye(n)])
+        h = np.r_[np.asarray(lc[1], float), ub, -lb]
+        r = active_set_lbfgs_lin(obj, X, G, h, m=m, maxiter=alg2_iters,
+                                 verbose=verbose, print_every=200)
     X = obj.unpack(r["x"]).copy()
     info.update(alg2_nit=r["nit"], alg2_nfev=r["nfev"], alg2_message=r["message"],
                 alg2_history=r["history"], energy=r["f"],

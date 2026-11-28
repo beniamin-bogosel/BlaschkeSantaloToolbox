@@ -79,6 +79,8 @@ class UserFunction(Problem):
     """Problem defined by a per-sample user function f(x) -> (y, J).
 
     n, lb, ub: parameter box; box: optional bounding box of F(X).
+    lincon: optional (A, b), linear constraints A x <= b on every sample
+      (in addition to the box; see bscvt.feasible).
     jac: f returns (y, J) (True) or only y (False).
     n_jobs: number of worker processes (1: evaluate in this process).
     cache: memoize results by exact parameter value (cache_size entries).
@@ -101,8 +103,9 @@ class UserFunction(Problem):
 
     def __init__(self, f, n, lb=0.0, ub=1.0, box=None, jac=True, n_jobs=1,
                  cache=True, cache_size=500000, serial_below=None,
-                 name=None, sampler=None, mp_context=None, smoothing=None):
+                 name=None, sampler=None, mp_context=None, smoothing=None, lincon=None):
         self.f, self.n, self.lb, self.ub, self.box = f, int(n), lb, ub, box
+        self.lincon = lincon
         self.jac = jac
         self.n_jobs = max(1, int(n_jobs))
         self.cache_on, self.cache_size = cache, cache_size
@@ -266,6 +269,7 @@ class Counted(Problem):
     def __init__(self, base, delay=0.0, n_jobs=1):
         self.base = base
         self.n, self.lb, self.ub, self.box = base.n, base.lb, base.ub, base.box
+        self.lincon = getattr(base, "lincon", None)
         self.name = getattr(base, "name", "problem") + " (counted)"
         self.delay, self.n_jobs = delay, n_jobs
         self.stats = dict(evaluations=0, batches=0, simulated_time=0.0)

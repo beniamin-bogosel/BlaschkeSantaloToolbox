@@ -13,8 +13,15 @@ def diagnose(problem, X=None, M=3, h=1e-6, probe=True, rng=0, verbose=True):
     """
     rng = np.random.default_rng(rng)
     lb, ub = problem.bounds()
+    lincon = getattr(problem, "lincon", None)
+    if lincon is not None:
+        from .feasible import Feasible
+        Fs = Feasible(problem)
     if X is None:
-        X = lb + (ub - lb) * (0.1 + 0.8 * rng.random((M, problem.n)))
+        if lincon is None:
+            X = lb + (ub - lb) * (0.1 + 0.8 * rng.random((M, problem.n)))
+        else:                                 # feasible, away from the constraints
+            X = Fs.center + 0.8 * (Fs.sample(M, rng) - Fs.center)
     X = np.atleast_2d(np.asarray(X, float))
     rep = dict(n=problem.n, samples=len(X))
 
@@ -43,7 +50,11 @@ def diagnose(problem, X=None, M=3, h=1e-6, probe=True, rng=0, verbose=True):
         d /= np.linalg.norm(d)
         delta = 1e-2 * np.min(ub - lb)
         t = np.linspace(-1, 1, 21)
-        P = np.clip(x0 + delta * t[:, None] * d, lb, ub)
+        if lincon is None:
+            P = np.clip(x0 + delta * t[:, None] * d, lb, ub)
+        else:                                 # shorten the segment to stay feasible
+            s = min(Fs.max_step(x0, delta * d)[0], Fs.max_step(x0, -delta * d)[0])
+            P = x0 + s * delta * t[:, None] * d
         Yp = problem.F(P)
         noise = []
         for c in range(2):

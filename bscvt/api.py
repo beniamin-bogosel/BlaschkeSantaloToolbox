@@ -138,6 +138,10 @@ def run(problem, M0=30, nref=3, X0=None, box=None, seed=None, method="spheres",
     """
     t0 = time.perf_counter()
     X0 = problem.sample(M0, seed) if X0 is None else np.asarray(X0, float)
+    if getattr(problem, "lincon", None) is not None:
+        from .feasible import Feasible
+        if not Feasible(problem).contains(X0).all():
+            raise ValueError("initial samples violate the linear constraints (problem.lincon)")
     if box is None:
         box = problem.box
     if box is None:
