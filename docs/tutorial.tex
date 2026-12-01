@@ -1,0 +1,646 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[margin=2.3cm]{geometry}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{float}
+\usepackage{xcolor}
+\usepackage{listings}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,fit,backgrounds}
+\usepackage{enumitem}
+\usepackage[colorlinks=true,linkcolor=blue!50!black,citecolor=blue!50!black,urlcolor=blue!50!black]{hyperref}
+\usepackage{cleveref}
+
+\definecolor{codebg}{gray}{0.96}
+\lstset{language=Python, basicstyle=\ttfamily\small, backgroundcolor=\color{codebg},
+  keywordstyle=\color{blue!60!black}\bfseries, commentstyle=\color{green!40!black},
+  stringstyle=\color{red!50!black}, showstringspaces=false, columns=fullflexible,
+  keepspaces=true, frame=none, xleftmargin=0.5em, aboveskip=0.6em, belowskip=0.6em, breaklines=true}
+\lstdefinestyle{out}{language={}, basicstyle=\ttfamily\footnotesize,
+  backgroundcolor=\color{white}, frame=leftline, rulecolor=\color{gray}}
+\newcommand{\code}[1]{\texttt{#1}}
+\newcommand{\R}{\mathbb{R}}
+
+\title{\code{bscvt}: a tutorial\\[0.3em]
+\large Blaschke--Santal\'o diagrams of smooth maps by centroidal Voronoi tessellations}
+\author{}
+\date{December 2026}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+\code{bscvt} approximates the image $F(X)\subset\R^2$ of a smooth map
+$F:X\to\R^2$, where $X\subset\R^n$ is a box, possibly cut by linear
+inequalities. Samples $x_1,\dots,x_M\in X$ are moved until their images form
+a centroidal Voronoi tessellation of $F(X)$, so they spread uniformly over the
+diagram and outline its boundary. This tutorial describes how the toolbox is
+organized (\cref{sec:overview}), how to enter a new map
+(\cref{sec:input}), and four short examples (\cref{sec:examples}). The
+scope is smooth maps with bound and linear constraints on the parameters,
+which is what the toolbox supports.
+\end{abstract}
+
+\tableofcontents
+
+%======================================================================
+\section{What the toolbox computes}\label{sec:method}
+A \emph{Blaschke--Santal\'o diagram} is the set of values of two shape
+functionals (or any two quantities) over a class of objects. With a
+parametrization $x\in X\subset\R^n$ of the class, it is the image
+$F(X)\subset\R^2$ of a map $F=(F_1,F_2)$. Random samples of $X$ usually fill
+$F(X)$ very unevenly and miss its boundary. The method of
+Bogosel--Buttazzo--Oudet~\cite{BBO23} instead moves $M$ samples so that their
+images $y_i=F(x_i)$ minimize the energy of a centroidal Voronoi tessellation
+(CVT) of a box $D\supset F(X)$:
+\[
+H(x_1,\dots,x_M)=\sum_{i=1}^M\int_{V_i}|y-F(x_i)|^2\,dy,
+\qquad
+\frac{\partial H}{\partial x_i}=2|V_i|\,DF(x_i)^T\bigl(F(x_i)-c_i\bigr),
+\]
+where $V_i$ is the Voronoi cell of $y_i$ in $D$ and $c_i$ its centroid. At a
+minimizer the images are spread uniformly over $F(X)$, and images whose
+centroid cannot be reached (a nonzero $F(x_i)-c_i$ with $DF(x_i)^T(F(x_i)-c_i)=0$)
+lie on the boundary of the diagram. Three algorithms are combined:
+\begin{description}[leftmargin=1.2em,itemsep=0.2em]
+\item[Lloyd with projection (Algorithm 1).] Replace each $x_i$ by a solution of
+$\min_{x\in X}\tfrac12|F(x)-c_i|^2+\tfrac12\varepsilon^2|x-x_i|^2$.
+\item[Variational CVT (Algorithm 2).] Minimize $H$ over $X^M$ with a
+quasi-Newton method that keeps the constraints (active-set L-BFGS).
+\item[Multigrid (Algorithm 3).] Start with few samples, refine (new samples
+around existing ones, or at midpoints of Delaunay edges of the images),
+optimize again; repeat \code{nref} times.
+\end{description}
+What the method needs from the user: $F$, preferably its Jacobian $DF$, the
+parameter set $X$, and optionally a box $D$ containing the diagram.
+\paragraph{Assumptions.} $F$ is continuously differentiable on $X$ (the
+optimization uses $DF$); $X=\{x:\ \mathrm{lb}\le x\le\mathrm{ub},\ Ax\le b\}$ is
+a bounded polytope with nonempty interior; $F$ is deterministic. Maps that are
+only piecewise smooth (maxima, minima, multiple eigenvalues) slow the
+optimization down; they are outside the scope of this tutorial.
+
+%======================================================================
+\section{Overview of the toolbox}\label{sec:overview}
+\Cref{fig:schema} shows the layers of the package and the path of a call to
+\code{bscvt.run}. \Cref{tab:files} lists the files.
+
+\begin{figure}[ht]
+\centering
+\begin{tikzpicture}[
+  box/.style={draw, rounded corners=2pt, align=center, font=\small,
+              minimum height=2.6em, inner sep=4pt, fill=white},
+  user/.style={box, fill=orange!12},
+  drv/.style={box, fill=blue!8},
+  alg/.style={box, fill=green!8},
+  ker/.style={box, fill=gray!12},
+  outp/.style={box, fill=violet!8},
+  arr/.style={-{Stealth[length=2mm]}, thick, gray!70!black},
+  lab/.style={font=\footnotesize\itshape, text=gray!40!black, anchor=west},
+  node distance=0.55cm and 0.35cm]
+% user layer
+\node[user] (prob) {\code{problem.py}\\ \code{Problem}, \code{FunctionProblem}};
+\node[user, right=of prob] (user) {\code{user.py}\\ \code{UserFunction}};
+\node[user, right=of user] (diag) {\code{diagnose.py}\\ \code{diagnose}, \code{check\_jacobian}};
+\node[user, right=of diag] (lib) {\code{problems/}, \code{geometry.py}\\ built-in maps, helpers};
+% driver
+\node[drv, below=0.9cm of user, xshift=1.6cm, minimum width=6.4cm] (run) {\code{api.py}: \code{run(problem, ...)} $\to$ \code{Result}\\
+box, strategy, normalization};
+\node[drv, below=of run, minimum width=6.4cm] (mg) {\code{multigrid.py}: Algorithm 3\\ \code{optimize} per level, refinement between levels};
+% algorithms
+\node[alg, below=0.9cm of mg, xshift=-5.0cm] (std) {\emph{standard}\\ \code{lloyd.py} + \code{projection.py}\\ \code{objective.py} + \code{optim.py}};
+\node[alg, right=of std] (eco) {\emph{economical}\\ \code{economical.py}\\ linear model, 1 batch/iteration};
+\node[alg, right=of eco] (ref) {\code{refine.py}\\ spheres / Delaunay};
+% kernel
+\node[ker, below=0.9cm of eco, xshift=1.6cm, minimum width=7cm] (vor) {\code{voronoi.py}: Voronoi cells clipped to $D$, exact integrals\\ \code{\_native.py} + \code{native/}: optional C++ backend (Geogram)};
+\node[ker, left=0.5cm of vor] (feas) {\code{feasible.py}: the polytope $X$\\ projections, QPs, sampling};
+% output
+\node[outp, right=0.8cm of mg, yshift=-0.2cm] (res) {\code{boundary.py}\\ \code{plotting.py}};
+% arrows
+\draw[arr] (prob.south) -- ++(0,-0.35) -| ([xshift=-2cm]run.north);
+\draw[arr] (user.south) -- ++(0,-0.35) -| ([xshift=-0.6cm]run.north);
+\draw[arr] (diag.south) -- ++(0,-0.35) -| ([xshift=1cm]run.north);
+\draw[arr] (lib.south) -- ++(0,-0.35) -| ([xshift=2.6cm]run.north);
+\draw[arr] (run) -- (mg);
+\draw[arr] (mg.south) -- ++(0,-0.4) -| (std.north);
+\draw[arr] (mg.south) -- ++(0,-0.4) -| (eco.north);
+\draw[arr] (mg.south) -- ++(0,-0.4) -| (ref.north);
+\draw[arr, dashed] ([xshift=-0.6cm]std.south) -- ([xshift=-0.6cm]std.south |- feas.north);
+\draw[arr] ([xshift=0.9cm]std.south) -- ++(0,-0.3) -| ([xshift=0.6cm]vor.north west);
+\draw[arr] (eco.south) -- (eco.south |- vor.north);
+\draw[arr] (ref.south) -- (ref.south |- vor.north);
+\draw[arr] (run.east) -| (res.north);
+\node[lab] at ([xshift=0.1cm,yshift=0.45cm]prob.north west) {the user's map $F$ and parameter set $X$};
+\end{tikzpicture}
+\caption{Layers of \code{bscvt}. Orange: what the user writes or calls;
+blue: the driver; green: the algorithms (the strategy chooses between the
+standard and the economical ones); grey: the geometric kernel and the
+feasible set (\code{feasible.py} is used by all the algorithms when the
+problem has linear constraints, dashed); violet: post-processing of the
+result.}\label{fig:schema}
+\end{figure}
+
+\begin{table}[H]
+\centering\small
+\begin{tabular}{@{}lp{0.68\textwidth}@{}}
+\toprule
+\multicolumn{2}{@{}l}{\emph{Defining a problem}}\\
+\code{problem.py} & \code{Problem} (base class: \code{n}, \code{lb}, \code{ub}, \code{lincon}, \code{box}, \code{F}, \code{F\_and\_jac}),
+\code{FunctionProblem} (from plain functions), \code{ScaledProblem} (normalized images),
+\code{check\_jacobian}, \code{estimate\_box}\\
+\code{user.py} & \code{UserFunction}: a per-sample function \code{f(x) -> (y, J)}, evaluated in
+batches, in parallel processes, with a cache and failure handling\\
+\code{diagnose.py} & \code{diagnose(problem)}: timing, shapes, Jacobian against finite differences, smoothness probe\\
+\code{problems/} & built-in maps: \code{TrDet(d)}, \code{ConvexShapes(n)}, \code{FinslerHadwiger()}\\
+\code{geometry.py} & area, polar moment and length of polygons with gradients (for shape problems)\\
+\midrule
+\multicolumn{2}{@{}l}{\emph{Running}}\\
+\code{api.py} & \code{run(problem, ...)}: initial samples, box, strategy, multigrid; \code{Result} (stages, save/load, boundary, plots)\\
+\code{multigrid.py} & Algorithm 3: \code{optimize} (Lloyd, then the variational CVT) on each level, refinement in between\\
+\midrule
+\multicolumn{2}{@{}l}{\emph{Algorithms}}\\
+\code{lloyd.py} & Algorithm 1 (Lloyd with projection)\\
+\code{projection.py} & the projections of Algorithm 1 (vectorized Levenberg--Marquardt), re-centering of samples (4.1)\\
+\code{objective.py} & the CVT energy $H$ and its gradient (\code{CVTObjective})\\
+\code{optim.py} & \code{active\_set\_lbfgs} (bounds), \code{active\_set\_lbfgs\_lin} (bounds and $Ax\le b$)\\
+\code{economical.py} & algorithms for expensive $F$: linearized Lloyd, trust-region variational CVT, batched re-centering\\
+\code{refine.py} & refinement: \code{refine\_spheres}, \code{refine\_delaunay}\\
+\code{feasible.py} & the polytope $X$: \code{Feasible} (membership, projection, hit-and-run sampling, Chebyshev centre), \code{qp} (active-set QP)\\
+\midrule
+\multicolumn{2}{@{}l}{\emph{Geometric kernel and output}}\\
+\code{voronoi.py} & \code{clipped\_voronoi}: cells clipped to the box by reflection, exact areas, centroids, energy\\
+\code{\_native.py}, \code{native/} & optional C++ backend (Geogram), 4--5$\times$ faster for large $M$; same results\\
+\code{boundary.py} & \code{extract\_boundary}: the boundary of the diagram from the images\\
+\code{plotting.py} & \code{plot\_diagram}, \code{plot\_stages}, \code{plot\_boundary} (matplotlib)\\
+\midrule
+\multicolumn{2}{@{}l}{\emph{Repository}}\\
+\code{examples/} & scripts: \code{tutorial/} (the four examples of this document, user codes \code{polygons.py}, \code{graph\_shapes.py}), \code{custom\_problem.py}, \code{section3.py}, \code{section5.py}, \code{user\_*/} (user codes)\\
+\code{tests/} & \code{pytest} suite (at most 4 cores: one BLAS thread per process, \code{tests/conftest.py}); bitwise regression tests with \code{BSCVT\_REGRESSION=1}\\
+\code{docs/} & this tutorial; \code{notes.tex} (development notes, experiments)\\
+\bottomrule
+\end{tabular}
+\caption{Files of the package \code{bscvt/} and of the repository.}\label{tab:files}
+\end{table}
+
+\paragraph{The path of a run.} \code{run} draws the initial samples
+(\code{problem.sample}, or the user's \code{X0}), fixes the box $D$ (given, or
+estimated from random samples), measures the cost of one evaluation and
+chooses the strategy, then calls \code{multigrid}. Each level runs
+\code{optimize}: Lloyd iterations, then the variational CVT. Between levels
+\code{refine\_spheres} or \code{refine\_delaunay} adds samples. Every
+algorithm asks the problem for $F$ and $DF$ on whole batches of samples, and
+the Voronoi kernel for cells, centroids and energies. The stages are returned
+in a \code{Result}.
+
+\paragraph{Two strategies.} \emph{Standard}: Lloyd with full projections and
+Algorithm 2 on the exact $F$; best energies, many evaluations. It is the
+choice for maps that cost less than about a millisecond per sample.
+\emph{Economical}: one evaluation of $F$ and $DF$ for all samples per
+iteration; in between, the optimization uses the linear model
+$F(x_i+d)\approx F(x_i)+DF(x_i)d$ and only Voronoi computations. It is the
+choice for expensive maps (a PDE solver, say). \code{strategy="auto"} (the
+default) picks one from the measured cost.
+
+%======================================================================
+\section{Entering a new map}\label{sec:input}
+\subsection{The contract}
+A problem provides
+\begin{itemize}[itemsep=0.1em]
+\item the dimension \code{n} and the bounds \code{lb}, \code{ub} (scalars or arrays of length $n$);
+\item optionally linear constraints \code{lincon = (A, b)}, meaning $Ax\le b$ for
+every sample (\cref{sec:lincon});
+\item optionally a box \code{box = (x0, x1, y0, y1)} containing the diagram;
+\item the map and its Jacobian, for a batch of samples $X$ of shape $(M,n)$:
+\[
+F(X)\in\R^{M\times2},\qquad DF(X)\in\R^{M\times2\times n},\quad
+DF(X)[m,k,j]=\frac{\partial F_k}{\partial x_j}(x_m).
+\]
+\end{itemize}
+$F$ is only called at feasible points. It must be deterministic. A sample
+where $F$ cannot be computed is reported by a non-finite value (or, for
+\code{UserFunction}, an exception). The algorithms then reject the
+corresponding move or sample, as for an image outside the box.
+
+\subsection{Three ways to provide $F$}
+\begin{table}[H]
+\centering\small
+\begin{tabular}{@{}p{0.2\textwidth}p{0.34\textwidth}p{0.38\textwidth}@{}}
+\toprule
+& you write & use it when\\\midrule
+\code{Problem} subclass & \code{F(self, X)} and/or \code{F\_and\_jac(self, X)}, vectorized over the samples & $F$ is cheap and can be written with array operations (fastest)\\
+\code{FunctionProblem} & two plain functions \code{F(X)}, \code{jac(X)} (vectorized), or per sample with \code{vectorized=False} & quick experiments, no class needed\\
+\code{UserFunction} & one function per sample, \code{f(x) -> (y, J)} & existing codes, expensive $F$ (solvers): parallel processes, cache, failures logged\\
+\bottomrule
+\end{tabular}
+\caption{Interfaces for the map $F$.}\label{tab:interfaces}
+\end{table}
+
+\paragraph{\code{Problem} subclass.} The template:
+\begin{lstlisting}
+import numpy as np
+import bscvt
+
+class MyProblem(bscvt.Problem):
+    n = 3                         # number of parameters
+    lb, ub = -1.0, 1.0            # bounds: scalars or arrays of length n
+    box = None                    # box of the diagram; None: estimated
+    name = "my diagram"
+
+    def F(self, X):               # (M, n) -> (M, 2)
+        ...
+
+    def F_and_jac(self, X):       # (M, n) -> (M, 2), (M, 2, n); optional
+        ...
+\end{lstlisting}
+Implementing \code{F\_and\_jac} alone is enough (\code{F} then uses it).
+Without it, the Jacobian is approximated by central differences of \code{F}
+($2n$ extra evaluations per sample, step \code{fd\_step = 1e-6} times the width
+of the box). This is fine for small $n$ but slower and less accurate.
+
+\paragraph{\code{FunctionProblem}.} Two plain functions:
+\begin{lstlisting}
+p = bscvt.FunctionProblem(F, n=3, lb=-1, ub=1, jac=jac, box=None,
+                          vectorized=True, lincon=None, name="my diagram")
+\end{lstlisting}
+
+\paragraph{\code{UserFunction}.} For a code that handles one parameter
+vector at a time:
+\begin{lstlisting}
+from mycode import f              # f(x) -> (y, J): y (2,), J (2, n)
+
+p = bscvt.UserFunction(f, n=24, lb=-1, ub=1, box=(-0.1, 1.1, -0.1, 1.1),
+                       n_jobs=4, lincon=None)
+\end{lstlisting}
+The toolbox calls \code{f} on batches of samples, in \code{n\_jobs} worker
+processes, and caches results by exact parameter value. \code{jac=False}: \code{f}
+returns only \code{y} (central differences are then used). Requirements for
+\code{n\_jobs > 1}: \code{f} is defined at module level in an importable
+module (not a lambda or a closure), and the script is guarded by
+\code{if \_\_name\_\_ == "\_\_main\_\_":} (worker processes are started with
+\emph{spawn}). After a run, \code{p.summary()} reports evaluations, batches, cache
+hits and failures; \code{p.failure\_log} keeps the first 100 failed inputs with
+their messages; \code{p.close()} stops the workers. For a cheap map, the
+per-sample route costs much more than a vectorized one: the process overhead
+dominates (\cref{sec:ex3}).
+
+\subsection{Parameters: bounds and linear constraints}\label{sec:lincon}
+The parameter set is
+\[
+X=\{x\in\R^n:\ \mathrm{lb}\le x\le\mathrm{ub},\ Ax\le b\},
+\]
+with \code{lincon = (A, b)}, $A\in\R^{q\times n}$, $b\in\R^q$ (attribute of the
+problem, or keyword of \code{FunctionProblem} and \code{UserFunction}). The
+bounds are required: they make $X$ bounded.
+\begin{itemize}[itemsep=0.15em]
+\item \emph{All algorithms keep every sample feasible.} Lloyd's projections and
+the refinements project onto $X$; the variational CVT uses an active-set
+L-BFGS method with the constraints; the economical algorithms solve their
+subproblems with the constraints; re-centering includes them.
+\item \emph{Initial samples.} By default, hit-and-run chains in $X$ started
+at its Chebyshev centre ($10n$ moves each; approximately uniform in the
+polytope). Uniform samples of a
+high-dimensional polytope can be very concentrated in the image (for
+example, near-disks for support functions of 48 directions); then pass your
+own \code{X0} to \code{run}. \code{X0} must be feasible: \code{run} checks it.
+Round-off violations can be removed by
+\code{bscvt.feasible.Feasible(problem).project(X0)}.
+\item \emph{Equalities} are not supported directly: eliminate variables
+(solve the equalities for some of them, and express their bounds as
+inequalities on the others).
+\item \emph{Degenerate vertices} (many constraints active at once, e.g.\
+polygons with many zero-length edges) are handled. Linearly dependent active
+constraints are excluded from the working sets.
+\item \emph{Cost.} With linear constraints, Lloyd's projections solve one
+small QP per sample and per Levenberg--Marquardt iteration (thousands per
+level), and this dominates the run time already for $n\approx10$--$20$; it
+grows quickly with $n$ (\cref{sec:ex3}). When the admissible set can be
+written with bounds alone, prefer that (\cref{sec:ex4}).
+\end{itemize}
+Without \code{lincon} every helper reduces to the box operations (clipping,
+uniform sampling), and runs are bitwise identical to those of problems
+without the attribute.
+
+\subsection{The box of the diagram and the scaling of the outputs}
+The Voronoi cells are clipped to a box $D=[x_0,x_1]\times[y_0,y_1]$ that must
+contain the images. Give \code{box} if you know bounds of $F$, with a small
+margin. Otherwise it is estimated from random samples by
+\code{estimate\_box} (with a margin of 25\%). The CVT uses Euclidean
+distances in the image plane: if the two outputs have very different scales,
+pass \code{normalize=True} to \code{run}. The box is then mapped to
+$[0,1]^2$, and \code{Result.Y\_original}, \code{Result.boundary()} and the
+plots use the original coordinates.
+
+\subsection{Checking before a long run}
+\begin{lstlisting}
+bscvt.check_jacobian(p)     # max relative error of DF against central differences
+bscvt.diagnose(p)           # timing, shapes, finiteness, Jacobian, smoothness probe
+\end{lstlisting}
+\code{diagnose} evaluates a few feasible samples away from the constraints.
+It flags a Jacobian error above $10^{-4}$, and a deviation of $F$ from a
+quadratic along a short segment above $10^{-3}$ (noise or a kink). For maps
+computed by a discretization (FEM, quadrature), errors around $10^{-4}$--$10^{-3}$
+are normal; what matters is that $DF$ is the derivative of the computed $F$
+to that accuracy.
+
+\subsection{Running and reading the result}
+\begin{lstlisting}
+res = bscvt.run(p, M0=30, nref=3, seed=0)   # 30 samples, 3 refinements
+res.X, res.Y                # final samples (M, n) and images (M, 2)
+res.stages                  # per level: X, M, energy, iterations, time
+print(res.summary())
+res.save("out/name")        # name.npz (samples of all stages, images) + name.json
+res = bscvt.Result.load("out/name", p)
+res.boundary_samples()      # indices of samples whose image is on the boundary
+b = res.boundary()          # extracted boundary: b.loops = closed polylines
+res.plot()                  # Voronoi cells, images, centroids (last stage)
+bscvt.plotting.plot_stages(res, "out/name.png")
+\end{lstlisting}
+Main options of \code{run}:
+\begin{center}\small
+\begin{tabular}{@{}lp{0.72\textwidth}@{}}
+\toprule
+\code{M0}, \code{X0} & number of initial samples, or the samples themselves\\
+\code{nref} & number of refinements (each multiplies $M$ by about 2--5)\\
+\code{method} & \code{"spheres"} (new samples around existing ones, \code{nadd} per sample, radius \code{radius\_factor} times the local spacing) or \code{"delaunay"} (midpoints of Delaunay edges of the images)\\
+\code{strategy} & \code{"auto"}, \code{"standard"} or \code{"economical"}; \code{cost\_threshold} (s per sample) for \code{"auto"}\\
+\code{lloyd\_iters}, \code{alg2\_iters}, \code{tr\_iters} & iterations per level: Lloyd, Algorithm 2 (standard), trust region (economical)\\
+\code{box}, \code{normalize} & box of the diagram; normalization of the images\\
+\code{seed} & random seed for the initial samples (runs are reproducible)\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\subsection{Practical advice}
+\begin{itemize}[itemsep=0.15em]
+\item Provide the exact Jacobian; check it with \code{diagnose}.
+\item Use invariances: if the outputs are invariant under scaling or
+translation of the object, normalize inside $F$ and remove the corresponding
+parameters if possible.
+\item The parametrization matters. Different parametrizations of the same
+class can give diagrams of different accuracy at the same cost, because the
+boundary of the diagram may be reached only at the boundary of $X$ (many
+active constraints) in one and in the interior in another. Try more than one
+when in doubt.
+\item Prefer parameters in which the admissible set is a box. Bounds are
+handled by the fast, vectorized path of every algorithm; general linear
+constraints are supported but cost much more. Convexity of shapes, for
+instance, can be written with bounds only (\cref{sec:ex4}; Section~5 of
+\cite{BBO23} for shapes with two axes of symmetry).
+\item Start small (\code{M0} $\approx20$--$30$, \code{nref} $=1$) to measure time
+and check the picture, then refine.
+\item Limit the threads of the linear-algebra library (\code{OMP\_NUM\_THREADS=1},
+as at the top of the example scripts): the matrices are small, extra threads
+mostly add overhead and occupy cores that worker processes could use.
+\end{itemize}
+
+%======================================================================
+\section{Quick examples}\label{sec:examples}
+The scripts are in \code{examples/tutorial/} and \code{examples/}; run them
+from the repository root. Times are wall times on a personal computer, one
+process on one core (one BLAS thread), with the native Voronoi backend.
+
+\subsection{A built-in map: $(\operatorname{tr}A,\det A)$}\label{sec:ex1}
+Symmetric $2\times2$ matrices with entries in $[-1,1]$: $n=3$,
+$F(A)=(\operatorname{tr}A,\det A)$.
+\lstinputlisting[firstline=7]{../examples/tutorial/ex1_builtin.py}
+Output (18\,s):
+\begin{lstlisting}[style=out]
+stage 0: M =     30  E = 19.876004  time = 0.5s
+stage 1: M =    121  E = 19.281132  time = 1.2s
+stage 2: M =    581  E = 19.190851  time = 13.0s
+boundary samples: 132 of 581
+\end{lstlisting}
+The energy $E$ is that of the whole box $D=[-2.5,2.5]^2$, most of which lies
+outside the diagram; it decreases with the refinements
+(\cref{fig:ex1}).
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=\textwidth]{figures/tutorial_trdet2.png}
+\caption{Example 1: the three stages (Voronoi cells of the images in the box,
+images in red, cell centroids in blue). The diagram is the region filled with
+small cells.}\label{fig:ex1}
+\end{figure}
+
+\subsection{Your own map: a \code{Problem} subclass}\label{sec:ex2}
+Monic cubics $t^3+at^2+bt+c$ with $(a,b,c)\in[-1,1]^3$, $F=(\text{discriminant},
+\ \text{sum of the squared roots})=(D,\ a^2-2b)$, with the exact Jacobian. The
+two outputs have very different ranges, hence \code{normalize=True}.
+\lstinputlisting[firstline=8, lastline=46]{../examples/custom_problem.py}
+Output (23\,s):
+\begin{lstlisting}[style=out]
+Jacobian check (relative error): 3.544312403534037e-11
+stage 0: M =     30  E = 0.014268082  time = 1.2s
+stage 1: M =    121  E = 0.012697461  time = 5.2s
+stage 2: M =    606  E = 0.012410984  time = 13.7s
+boundary samples: 118 of 606
+\end{lstlisting}
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=\textwidth]{figures/tutorial_cubic.png}
+\caption{Example 2: (discriminant, sum of squared roots) of monic cubics
+(original coordinates; the CVT was computed in normalized ones).}\label{fig:ex2}
+\end{figure}
+
+\subsection{Linear constraints: convex polygons}\label{sec:ex3}
+Convex polygons with $N=12$ prescribed outer normals
+$r_i=(\cos,\sin)(2\pi i/N)$, parametrized by their support values
+$p\in[0,1]^{12}$. The vertex between edges $i-1$ and $i$ is
+$V_i=p_ir_i+\tau_it_i$ with $\tau_i=(p_i\cos h-p_{i-1})/\sin h$, $h=2\pi/N$, and
+the polygon is convex if and only if every edge length
+\[
+\ell_i=\frac{p_{i+1}+p_{i-1}-2\cos(h)\,p_i}{\sin h}\ \ge0,
+\]
+that is, $12$ linear inequalities $Ap\le0$. The map is
+\[
+F(p)=\Bigl(\frac{4\pi A}{P^2},\ \frac{A^2}{2\pi W}\Bigr)
+\]
+(area $A$, perimeter $P$, polar moment of inertia $W$ about the centroid); both
+coordinates equal $1$ for the disk. $P=\sum\ell_i$ is linear in $p$, and $A$ and
+$W$ are polynomials in the vertices, which are linear in $p$, so $F$ is smooth
+on $X$, also where edges have zero length (corners). The user code
+\code{examples/tutorial/polygons.py} computes $F$ and $DF$ for a batch of
+polygons; the problem:
+\lstinputlisting[firstline=28, lastline=46]{../examples/tutorial/ex3_polygons.py}
+Output (350\,s):
+\begin{lstlisting}[style=out]
+diagnose: n = 12, 3 samples
+  Jacobian vs finite differences: relative error 1.98e-09
+  deviation from a quadratic along a segment: 7.66e-05
+0.03 ms per evaluation: strategy 'standard'
+stage 0: M =     20  E = 0.089979067  time = 54.1s
+stage 1: M =     38  E = 0.088475864  time = 84.9s
+stage 2: M =    113  E = 0.085431286  time = 171.7s
+largest constraint violation: 7.216449660063518e-16
+\end{lstlisting}
+All samples are feasible to round-off. Points and segments (zero area)
+are in $X$, but $F$ is undefined there; \code{F\_and\_jac} returns NaN when
+the area is below $10^{-8}$ times the squared diameter, and such samples are
+rejected. Thin polygons above that threshold are admissible, and their images
+approach $(0,0)$, the corner of the diagram.
+
+\paragraph{Warning: too few support directions give poor diagrams.} With
+$N$ prescribed normals, only polygons whose edges have these directions
+exist; a triangle, for instance, must have angles that are multiples of
+$2\pi/N$ ($30^\circ$ for $N=12$). The upper side of the diagram, where
+triangles and other polygons with few sides lie, is then far from the
+diagram of all convex polygons (\cref{fig:ex3}: the run reaches the
+equilateral triangle and the square exactly, but between them and at smaller
+$x$ its highest images are $0.02$--$0.12$ below those of example~4). More directions help, but with linear constraints the
+cost grows quickly: the first level (20 samples) took about $9$ times longer
+with $N=24$ than with $N=12$ in our runs, which rules out $N=48$ for a quick
+example. Example~4 parametrizes the same class with bounds only.
+
+\paragraph{Linear constraints in the toolbox: where the time goes.} In this
+run almost all the time is spent in Lloyd's projections, which solve one
+small QP per sample and per Levenberg--Marquardt iteration (about 22\,000 QPs
+in the first level); the evaluations of $F$ and the variational CVT
+(Algorithm~2) cost little. Loosening the accuracy of the projections saves
+little time and raises the final energy (we measured $+0.1\%$ to $+2.6\%$).
+
+\paragraph{The same map through \code{UserFunction}.} \code{polygons.f(p)}
+evaluates one polygon (it calls the vectorized code with $M=1$):
+\begin{lstlisting}
+p = bscvt.UserFunction(polygons.f, n=12, lb=0.0, ub=1.0,
+                       lincon=polygons.convexity(12),
+                       box=(-0.05, 1.05, -0.05, 1.05), n_jobs=2)
+res = bscvt.run(p, M0=20, nref=2, seed=0)
+\end{lstlisting}
+This run took 551\,s (2 worker processes, one BLAS thread each): 37\,584
+evaluations in 479 batches, of which only 33\,s in the evaluations
+(0.87\,ms per sample including the process overhead, against about
+0.03\,ms per sample for the vectorized code). The cost measured at the start
+(65.6\,ms per sample, including the start of the workers) is above the
+threshold of \code{"auto"} (1\,ms per sample), so the economical strategy
+was chosen, and its constrained subproblems took most of the time; 138
+evaluations failed (degenerate polygons, rejected); final energy $0.08708$
+with 174 samples. For a cheap map, write it vectorized; \code{UserFunction}
+pays off when one evaluation costs milliseconds or more.
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=0.62\textwidth]{figures/tutorial_polygons.png}
+\caption{Example 3 (support values, $N=12$, linear constraints): images of
+the 113 samples, some of the polygons drawn at their images, and the regular
+3- to 8-gons (black; images that coincide with them are hidden by the
+markers). Upper right: near-disks (the disk is at $(1,1)$); upper
+side: triangles and quadrilaterals with angles that are multiples of
+$30^\circ$; lower left: thin polygons. The upper side is poorly resolved (see
+the warning in the text).}\label{fig:ex3}
+\end{figure}
+
+\subsection{General convex shapes with bounds only}\label{sec:ex4}
+The same map $F$ as in example~3, on a parametrization of general convex
+polygons in which the admissible set is a box, so that no linear constraint is
+needed. It extends the construction of Section~5 of \cite{BBO23} (shapes
+with two axes of symmetry) to shapes without symmetry.
+
+\paragraph{A concave roof over a convex floor.} After a similarity, a convex
+set has $x$-extent $[0,1]$ and is $\{(x,y):\ 0\le x\le1,\ g(x)\le y\le f(x)\}$
+with $f$ concave and $g$ convex. On the grid $x_j=(1-\cos(\pi j/N))/2$,
+$j=0,\dots,N$ (clustered at both ends, where the boundary turns vertical),
+with the tents
+\[
+\psi_l(x)=\min\Bigl(\frac{x}{4x_l},\ \frac{1-x}{4(1-x_l)}\Bigr)
+\quad(\text{concave, zero at }x=0,1),\qquad l=1,\dots,N-1,
+\]
+the parameters $z=(e_0,e_1,\gamma,k_1,\dots,k_{N-1},\kappa_1,\dots,\kappa_{N-1})$,
+$n=2N+1$, give
+\[
+f(x)=e_0(1-x)+(e_1+\gamma)x+\sum_lk_l\psi_l(x),\qquad
+g(x)=\gamma x-\sum_l\kappa_l\psi_l(x).
+\]
+\begin{itemize}[itemsep=0.15em]
+\item \emph{Every point of the box is a convex polygon.} $k,\kappa\ge0$ make $f$
+concave and $g$ convex; $f-g$ is concave and equals $e_0$ at $x=0$ and $e_1$ at
+$x=1$, so $e_0,e_1\ge0$ give $f\ge g$ on $[0,1]$.
+\item \emph{The vertices are linear in $z$} (lower chain $(x_j,g_j)$, then upper
+chain $(x_j,f_j)$ back), so $A$ and $W$ are polynomials in $z$; the graph edges
+have horizontal length $>0$ and the vertical sides contribute $e_0+e_1$, so
+the perimeter is smooth on the box as well.
+\item \emph{Bounds.} $e_0,e_1\in[0,1]$, $\gamma\in[-1,1]$, $k_l,\kappa_l\in[0,4]$.
+$k_l$ is the slope jump of $f$ at $x_l$ times $4x_l(1-x_l)$: about the turning
+angle for round shapes, and at most $4h$ for a set of height $h$ (the slope
+of $f$ left of $x_l$ is at most $h/x_l$, right of $x_l$ at least $-h/(1-x_l)$).
+Rotated so that its diameter is horizontal, a convex set has $h\le1$, so the
+roof and floor interpolating its boundary at the grid abscissae lie in the
+box (\code{graph\_shapes.from\_polygon}, used for the starting samples).
+\item \emph{Triangles are exact} when, after a rotation, their middle vertex
+lies above a grid node, which rotations allow; corners are sharp, edges can
+have any direction.
+\end{itemize}
+The user code \code{examples/tutorial/graph\_shapes.py} computes $F$ and $DF$
+for a batch of parameter vectors; the problem (with starting samples from
+hulls of random points):
+\lstinputlisting[firstline=30, lastline=54]{../examples/tutorial/ex4_graphs.py}
+Output with $N=24$ ($n=49$; 218\,s):
+\begin{lstlisting}[style=out]
+diagnose: n = 49, 3 samples
+  Jacobian vs finite differences: relative error 9.85e-09
+  deviation from a quadratic along a segment: 6.60e-08
+0.0368 ms per evaluation: strategy 'standard'
+stage 0: M =     20  E = 0.083201941  time = 24.0s
+stage 1: M =     82  E = 0.080571767  time = 36.4s
+stage 2: M =    404  E = 0.080192152  time = 95.9s
+\end{lstlisting}
+
+\paragraph{Comparison} with example~3 and with an earlier run on hulls of
+12 points (\code{examples/user\_apw}, 914 samples, the same $F$). Lower side:
+$y$ of the lower convex hull of the images minus that of example~4; upper
+side (not convex): highest image in each interval of $x$.
+\begin{center}\small
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}lcccccccc@{}}
+\toprule
+lower side, $x=$ & 0.2 & 0.3 & 0.4 & 0.5 & 0.6 & 0.7 & 0.8 & 0.9\\\midrule
+ex.~4, roof/floor (404) & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 0\\
+ex.~3, support (113) & $+0.0001$ & $+0.0006$ & $+0.0015$ & $+0.0030$ & $+0.0056$ & $+0.0096$ & $+0.0161$ & $+0.0239$\\
+12-point hulls (914) & $+0.0017$ & $+0.0022$ & $+0.0028$ & $+0.0034$ & $+0.0082$ & $+0.0143$ & $+0.0195$ & $+0.0340$\\\bottomrule
+\end{tabular}
+
+\smallskip
+\begin{tabular}{@{}lccccccc@{}}
+\toprule
+upper side, $x\in$ & $[.05,.15)$ & $[.15,.25)$ & $[.25,.35)$ & $[.35,.45)$ & $[.45,.55)$ & $[.55,.65)$ & $[.65,.75)$\\\midrule
+ex.~4, roof and floor & 0.1823 & 0.3074 & 0.4192 & 0.5691 & 0.7302 & 0.8449 & 0.9243\\
+ex.~3, support values & 0.1057 & 0.1915 & 0.3193 & 0.4962 & 0.6460 & 0.8270 & 0.9022\\
+hulls of 12 points & 0.1653 & 0.2999 & 0.4251 & 0.5699 & 0.7266 & 0.8562 & 0.9196\\\bottomrule
+\end{tabular}
+\end{center}
+On one core, example~4 gives 404 samples with 49 parameters in 218\,s,
+example~3 gives 113 samples with 12 parameters in 350\,s. Example~4 has the
+lowest lower side everywhere, and its upper side is comparable to that of
+the hull run (within $-0.012$ to $+0.017$ per interval), far above example~3.
+The isosceles triangles are not the upper boundary of this diagram: 27
+images of example~4 and 33 of the hull run lie above their curve (by up to
+$0.026$ and $0.028$).
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=0.62\textwidth]{figures/tutorial_graphs.png}
+\caption{Example 4 (roof and floor, $N=24$, bounds only): images of the 404
+samples, some of the polygons drawn at their images, and the regular 3- to
+8-gons (black; images that coincide with them are hidden by the
+markers).}\label{fig:ex4}
+\end{figure}
+
+\subsection{Further examples}
+\begin{itemize}[itemsep=0.15em]
+\item \code{examples/section3.py}, \code{examples/algorithm3.py}: the
+$(\operatorname{tr},\det)$ diagrams of \cite{BBO23} for $d=2,3,4$.
+\item \code{examples/section5.py}: $(A/P^2,A^2/W)$ for convex sets with two
+axes of symmetry (\code{ConvexShapes}, $n=50$).
+\item \code{examples/finsler\_hadwiger.py}: the Finsler--Hadwiger
+diagram of triangles, with its exact boundary.
+\item \code{examples/user\_apw/}, \code{examples/user\_apt/}: user codes through
+\code{UserFunction} (polygons as convex hulls of points; torsional rigidity by
+a PDE solver).
+\end{itemize}
+
+\begin{thebibliography}{9}
+\bibitem{BBO23} B.~Bogosel, G.~Buttazzo, E.~Oudet, \emph{On the numerical
+approximation of Blaschke--Santal\'o diagrams using Centroidal Voronoi
+Tessellations}, arXiv:2302.00603, 2023.
+\end{thebibliography}
+\end{document}

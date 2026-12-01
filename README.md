@@ -18,7 +18,13 @@ their centroids. Only NumPy and SciPy are required — no MATLAB, Knitro or
 Geogram; an optional C++ backend built on Geogram speeds up large runs.
 
 The package is meant as a toolbox: a new diagram only requires the map F
-(and preferably its Jacobian) on a box of parameters.
+(and preferably its Jacobian) on a box of parameters, optionally cut by
+linear inequalities.
+
+**Tutorial:** [`docs/tutorial.pdf`](docs/tutorial.pdf) (source
+`docs/tutorial.tex`) — the layout of the package, how to enter a new map
+(bounds and linear constraints), and four quick examples
+(`examples/tutorial/`).
 
 ## Installation
 
@@ -228,7 +234,8 @@ Things to know:
 | `bscvt.plotting` | `plot_diagram`, `plot_stages`, `plot_boundary` |
 | `bscvt.reference` | optional loader for the original MATLAB results |
 
-Working notes documenting algorithms, experiments and results:
+Tutorial: `docs/tutorial.tex` / `docs/tutorial.pdf`. Working notes
+documenting algorithms, experiments and results (exploratory):
 `docs/notes.tex` (`cd docs && pdflatex -output-directory=build notes.tex`).
 
 ### The optimizer

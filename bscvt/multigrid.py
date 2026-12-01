@@ -45,7 +45,9 @@ def optimize(problem, X, box, lloyd_iters=50, alg2_iters=1000, m=15,
     obj = CVTObjective(problem, X.shape[0], box)
     lc = getattr(problem, "lincon", None)
     if lc is None:
-        r = active_set_lbfgs(obj, X.ravel(), problem.lb, problem.ub, m=m,
+        lb, ub = problem.bounds()             # per-parameter bounds, repeated per sample
+        M = X.shape[0]
+        r = active_set_lbfgs(obj, X.ravel(), np.tile(lb, M), np.tile(ub, M), m=m,
                              maxiter=alg2_iters, verbose=verbose, print_every=200)
     else:                                     # linear constraints: active-set method
         from .optim import active_set_lbfgs_lin

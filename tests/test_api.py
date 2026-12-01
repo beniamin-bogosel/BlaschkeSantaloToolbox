@@ -141,3 +141,18 @@ def test_save_load_keeps_stage0_with_given_X0(tmp_path):
     for a, b in zip(r2.stages, res.stages):
         assert np.array_equal(a["X"], b["X"])
     assert np.array_equal(r2.X0, X0)
+
+
+def test_standard_strategy_with_per_parameter_bounds():
+    """lb, ub given as arrays of length n (documented in Problem): the
+    standard strategy passed them unexpanded to the optimizer of M*n
+    variables, which failed for M > 1."""
+    def F(X):
+        return np.c_[X[:, 0] + X[:, 1] * X[:, 2], X[:, 0] * X[:, 1] - X[:, 2] ** 2]
+
+    lb, ub = np.array([-1.0, 0.0, 0.5]), np.array([1.0, 2.0, 1.0])
+    p = bscvt.FunctionProblem(F, n=3, lb=lb, ub=ub, box=(-3, 4, -3, 3))
+    res = bscvt.run(p, M0=12, nref=0, seed=0, strategy="standard", lloyd_iters=3,
+                    alg2_iters=30, verbose=0)
+    assert np.all(res.X >= lb - 1e-14) and np.all(res.X <= ub + 1e-14)
+    assert np.isfinite(res.energy)
