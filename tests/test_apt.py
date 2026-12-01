@@ -230,3 +230,49 @@ def test_convex_param_xy_jacobian():
         f = lambda z: cp.xy_param(*fmap(z), solver="lightning")[0]   # noqa: E731
         Jfd = np.stack([(f(x + 1e-6 * e) - f(x - 1e-6 * e)) / 2e-6 for e in np.eye(N)], -1)
         assert np.abs(J - Jfd).max() < 1e-4 * np.abs(J).max()
+
+
+@pytest.mark.parametrize("s, eps", [(0.5, -1e-15), (0.5, 0.0), (0.37, -1e-15), (0.37, 1e-15)])
+def test_fem_flat_vertex(s, eps):
+    """A vertex on a straight edge (collinear neighbours, possibly reflex by
+    round-off, as produced by the support parametrization) is the same
+    polygon as without it. Before the fix: 'mean value coordinates: node on
+    the boundary' (a mesh edge along the boundary, skipping the vertex)."""
+    import fem_torsion as ft
+    sq = np.array([[0, 0], [1, 0], [1, 1], [0, 1.0]])
+    V = np.array([[0, 0], [s, eps], [1, 0], [1, 1], [0, 1.0]])
+    T0, G0, _ = ft.torsion(sq)
+    T, G, _ = ft.torsion(V)
+    assert abs(T / T0 - 1) < 2e-5
+    # moving a square corner moves the flat vertex by the interpolation weight
+    Gsq = np.array([G[0] + (1 - s) * G[1], G[2] + s * G[1], G[3], G[4]])
+    assert np.allclose(Gsq, G0, atol=5e-4 * np.abs(G0).max())
+    assert np.all(np.isfinite(G)) and G[1, 1] < 0          # pushing the flat vertex inward
+
+
+def test_fem_support_polygons_that_failed():
+    """Support-parametrization polygons (N = 48) on which the FEM failed in a
+    pilot run: collinear vertices (reflex by round-off) and vertex pairs
+    ~1e-8 apart. Now finite, and equal to the FEM value of the same polygon
+    without its flat vertices."""
+    import os
+    import convex_param as cp
+    import fem_torsion as ft
+    d = np.load(os.path.join(os.path.dirname(__file__), "data", "support48_fem_failures.npz"))
+    for x in d["X"]:
+        y, J = cp.apt_support(x)
+        assert np.all(np.isfinite(y)) and np.all(np.isfinite(J))
+        V, dV = cp.support(x)
+        Vm, _ = cp.merge_vertices(V, dV, 1e-6 * np.ptp(V, 0).max())
+        while True:                                        # drop flat vertices
+            E = np.roll(Vm, -1, 0) - Vm
+            Ep = np.roll(E, 1, 0)
+            sn = (Ep[:, 0] * E[:, 1] - Ep[:, 1] * E[:, 0]) / np.linalg.norm(E, axis=1) \
+                / np.linalg.norm(Ep, axis=1)
+            flat = np.flatnonzero(np.abs(sn) < 1e-9)
+            if not len(flat):
+                break
+            Vm = np.delete(Vm, flat[0], 0)
+        Tr = ft.torsion(Vm)[0]
+        A = 0.5 * np.sum(Vm[:, 0] * np.roll(Vm[:, 1], -1) - np.roll(Vm[:, 0], -1) * Vm[:, 1])
+        assert abs(y[1] - 8 * np.pi * Tr / A ** 2) < 3e-5

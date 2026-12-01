@@ -164,7 +164,10 @@ interchangeable solvers (`run.py --solver lightning|freefem`):
 convex polygons (discrete support and gauge functions [8], sublinear networks
 [9]); `param_check.py` compares them on the boundary of the (A, P, T) diagram
 (see the notes): the support function with N ≈ 48 is the closest on both
-sides, and needs linear constraints.
+sides, and needs linear constraints. `run_support.py` computes the diagram in
+that parametrization with the toolbox (linear constraints, FEM solver; 159
+samples in 36 min with 4 workers) and `compare_support.py` compares it with
+the hull runs and the reference families.
 
 ### Linear constraints on the parameters
 

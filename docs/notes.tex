@@ -1173,7 +1173,9 @@ by second differences of a profile (as in Section 5).
 ends, more vertices on the ends for $m=24$; at $x=0.3$ the optimizer moved to
 a thin quadrilateral ($m=12$) / heptagon ($m=24$) near $x\approx0.22$--$0.27$.
 The stadium family stays below all computed shapes; these computations do
-not decide whether it is the lower boundary for convex sets.
+not decide whether it is the lower boundary for convex sets. (Near the disk,
+$x\gtrsim0.95$, ellipses lie below the stadiums and the support run finds
+shapes below them: \cref{sec:apt-support}.)
 \end{itemize}
 
 \begin{figure}[ht]
@@ -1517,6 +1519,156 @@ The three captured cases are regression tests (\texttt{tests/data/}); each fails
 with the previous code.
 
 %======================================================================
+\section{The $(A,P,T)$ diagram in the support parametrization}\label{sec:apt-support}
+\texttt{examples/user\_apt/run\_support.py}: $p\in[0,1]^{48}$, vertices
+$A_i=p_ir_i+q_it_i$, the 48 convexity inequalities as \texttt{lincon},
+$F=(4\pi A/P^2,\,8\pi T/A^2)$ by the FEM solver with its gradient
+(\texttt{convex\_param.apt\_support}), box $D=[-0.1,1.1]^2$, Delaunay
+refinement, strategy \texttt{auto} (economical), 4 workers.
+
+\paragraph{Starting samples.} The default samples of a problem with linear
+constraints (hit-and-run, uniform in the feasible polytope) are all
+near-disks for $N=48$: 12 such samples have images within $0.01$ of
+$(1,1)$ (width/diameter $\ge0.976$). The run starts instead from the
+initial distribution of the hull runs: hulls of 12 uniform random points in
+$[-1,1]^2$, converted to support values about their vertex mean and scaled
+to $\max p=0.9$ (projected onto the feasible set to remove round-off).
+
+\paragraph{Pilot} ($M_0=20$, no refinement). All samples feasible (largest
+violation $5\cdot10^{-15}$), but 200 of 2624 evaluations failed in the FEM:
+\begin{itemize}
+\item ``boundary points dropped by the triangulation'': vertex pairs
+$10^{-9}$--$4\cdot10^{-8}\,\mathrm{diam}$ apart (several support vertices
+nearly coincide at a corner), treated as coincident by the Delaunay
+triangulation. \texttt{apt\_support} now merges vertices closer than
+$10^{-6}\,\mathrm{diam}$ (effect on $T$ of that order, below the FEM
+accuracy; the hull runs and \texttt{param\_check} keep $10^{-9}$).
+\item ``mean value coordinates: node on the boundary'': all 66 logged cases
+have collinear consecutive vertices, reflex by round-off ($\sin$ of the
+turning angle $\approx-6\cdot10^{-14}$). The triangulation then skips the
+vertex with a zero-area sliver (removed), a mesh edge joins boundary nodes of
+two polygon edges along the boundary, and its midpoint was classified as an
+interior node. \texttt{refine} now tests such midpoints geometrically
+against all polygon edges (with a tolerance on the edge parameter: the
+midpoint may coincide with the flat vertex). Results for ordinary polygons
+are bitwise unchanged (30 random hulls).
+\end{itemize}
+All 100 logged failures now evaluate; their $y$ agrees with the lightning
+value of the same polygon without its flat vertices to $1.7\cdot10^{-5}$.
+The pilot rerun: no failure, energy $0.13254$ (with the failures
+$0.13760$), 174\,s, of which 58\,s evaluations.
+
+\paragraph{The Jacobian at corners.} At points where convexity
+constraints are active (corners: coincident vertices), the derivative of
+$F$ along the face (active constraints kept) agrees with one-sided
+differences of the lightning solver to 5 digits, but not in directions
+leaving the face (e.g.\ $J d=(0.597,0.415)$ against $(0.823,0.167)$). For $x$
+this is a genuine kink of the perimeter (a zero-length edge opens). For $y$
+the map is differentiable there; the error comes from merged vertices
+sharing the gradient equally, whereas each original vertex should receive
+the contribution of its own adjacent edge. Not corrected for this run: the
+images are exact evaluations, a wrong derivative off the face only costs
+rejected steps.
+
+\paragraph{Run} ($M_0=20$, two refinements): $20\to53\to159$ samples,
+31\,601 evaluations in 465 batches, 2150\,s wall time (1147\,s evaluations,
+1003\,s Voronoi, QPs and optimizer); energies $0.13254$, $0.12718$, $0.12619$.
+All samples feasible at every stage (largest violation
+$7\cdot10^{-15}$). 203 evaluations failed (0.6\%); of the 100 logged: 69
+polygons too thin for the FEM (width/diam $<6\cdot10^{-3}$), 10 flat
+polygons, 21 non-finite results on thin polygons (width/diam
+$0.009$--$0.016$). $TP^2/A^3\in[0.3443,0.6586]$. (Found on the way: when
+\texttt{run} is given \texttt{X0}, \texttt{Result.save} wrote the initial
+samples under the key of stage 0; they are now saved as \texttt{Xinit}. Stage
+0 of this run's file holds the initial samples; stages 1--2 are correct.)
+
+\paragraph{Comparison} (\texttt{compare\_support.py}; dense stadium
+reference; hull runs with the same reference). Lower side, $y$ of the lower
+convex hull of the images minus $y$ of the stadium curve:
+\begin{center}
+\begin{tabular}{lccccccccc}
+$x$ & 0.2 & 0.3 & 0.4 & 0.5 & 0.6 & 0.7 & 0.8 & 0.9 & $M$\\\hline
+support, $N=48$ & 0.0001 & 0.0002 & 0.0004 & 0.0003 & 0.0006 & 0.0007 & 0.0013 & 0.0006 & 159\\
+hulls of 12 points (lightning) & 0.0041 & 0.0079 & 0.0077 & 0.0074 & 0.0131 & 0.0149 & 0.0254 & 0.0357 & 161\\
+hulls of 12 points (FreeFEM) & 0.0043 & 0.0045 & 0.0074 & 0.0063 & 0.0077 & 0.0167 & 0.0253 & 0.0361 & 48
+\end{tabular}
+\end{center}
+Support values $g=y-sx$ of the image sets in the directions of
+\texttt{param\_check} (lower side: min; reference: stadiums):
+\begin{center}
+\begin{tabular}{lcccc}
+direction & reference & direct optimization (support48) & support run & hull run (lightning)\\\hline
+$x\approx0.3$ & $-0.02645$ & $-0.02637$ & $-0.02628$ & $-0.01911$\\
+$x\approx0.5$ & $-0.08660$ & $-0.08636$ & $-0.08633$ & $-0.07987$\\
+$x\approx0.6$ & $-0.13766$ & $-0.13725$ & $-0.13711$ & $-0.12753$\\
+$x\approx0.7$ & $-0.20452$ & $-0.20387$ & $-0.20385$ & $-0.19005$\\
+$x\approx0.8$ & $-0.28361$ & $-0.28279$ & $-0.28235$ & $-0.26486$\\
+$x\approx0.9$ & $-0.35694$ & $-0.35522$ & $-0.35522$ & $-0.32672$
+\end{tabular}
+\end{center}
+The diagram's lower side is within $4.4\cdot10^{-4}$ of the direct
+optimizations of the comparison (\cref{sec:apt}) and 19--60 times closer to
+the stadiums than the hull run with the same number of samples. On the upper side the hull runs are closer
+to the isosceles-triangle curve (support run: $10^{-4}$--$3\cdot10^{-3}$
+below it at $x=0.1,\dots,0.55$; hulls: $\le6\cdot10^{-4}$) and to the support
+values in the triangle directions ($0.04175$ against $0.04302$ at
+$x\approx0.4$): with 48 support values a triangle needs 45 active
+constraints, while a hull of 12 points has one at every parameter value.
+Both reach $+0.0009$ above the triangle--square chord and the regular
+polygons; the support run reaches $x=0.014$ (thin polygons are limited by
+the FEM).
+
+\paragraph{Below the stadiums near the disk.} Three images lie below the
+interpolated stadium reference, all at $x\in[0.95,0.98]$. Checked
+independently: (i) the lightning solver gives the same $y$ to $2\cdot10^{-5}$;
+(ii) near the disk the cubic interpolation of the reference points
+overestimates the stadium curve by $\approx8\cdot10^{-5}$, so the stadiums
+were recomputed at these $x$ (exact $A,P$; $T$ from 96/192/384-gons, FEM,
+extrapolated in $1/n^2$; differences between the polygons $\le1.5\cdot10^{-5}$);
+(iii) ellipses give an exact comparison family: $T=\pi a^3b^3/(4(a^2+b^2))$,
+$A=\pi ab$, $P$ an elliptic integral. Ellipse minus stadium at equal $x$:
+\begin{center}
+\begin{tabular}{lcccccccc}
+$x$ & 0.5 & 0.8 & 0.9 & 0.92 & 0.94 & 0.96 & 0.98 & 0.99\\\hline
+$y_{\rm ellipse}-y_{\rm stadium}$ & $+0.035$ & $+0.017$ & $+0.0051$ & $+0.0028$ &
+$+0.0008$ & $-0.0008$ & $-0.0014$ & $-0.0012$
+\end{tabular}
+\end{center}
+The two families cross near $x\approx0.95$; closer to the disk the ellipses
+are lower, so the stadiums are not the lower boundary there. The samples:
+\begin{center}
+\begin{tabular}{cccc}
+$x$ & $y$ & $y-y_{\rm stadium}$ & $y-y_{\rm ellipse}$\\\hline
+0.9398 & 0.920859 & $+9.5\cdot10^{-5}$ & $-6.7\cdot10^{-4}$\\
+0.9523 & 0.937696 & $-9.1\cdot10^{-5}$ & $+1.8\cdot10^{-4}$\\
+0.9660 & 0.956133 & $-1.5\cdot10^{-4}$ & $+9.5\cdot10^{-4}$\\
+0.9797 & 0.974602 & $+5.2\cdot10^{-5}$ & $+1.5\cdot10^{-3}$
+\end{tabular}
+\end{center}
+Two samples are below the stadium curve, by more than the FEM error; none
+is below both families (none of these samples is a vertex of the convex
+hull of the images: the region near the disk is thin and holds few
+samples). The lower boundary near the disk is therefore not given by the
+stadiums alone; whether it is a single family below both is not decided by
+these computations.
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=\textwidth]{figures/apt_support48.jpg}
+\caption{$(A,P,T)$ in the support parametrization ($N=48$), 159 samples, FEM
+solver. Left: images, extracted boundary and reference families; right: the
+shapes at their images.}\label{fig:apt-support}
+\end{figure}
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=\textwidth]{figures/apt_support48_compare.jpg}
+\caption{Lower and upper sides of the support run: images, shapes, convex
+hulls of the images of the support run (red) and of the hull run (grey),
+stadiums and isosceles triangles.}\label{fig:apt-support-compare}
+\end{figure}
+
+%======================================================================
 \section{Plan: user-supplied, possibly expensive functionals}\label{sec:plan-pde}
 \emph{Status: the interface (\texttt{UserFunction}, \texttt{diagnose},
 \cref{sec:user}), the batch-economical algorithms (M3, \cref{sec:m3}) and a
@@ -1658,9 +1810,13 @@ box (the reflection argument is the same).
 \item Section 5: the evaluation of $F$ (polygon with 52 vertices, 50
 parameters) dominates for large $M$; the parameter-to-vertex map is linear and
 could be applied as a sparse/structured product.
-\item $(A,P,T)$ diagram with the support parametrization ($N=48$) in the
-toolbox, now that linear constraints are supported (\cref{sec:lincon});
-cost of \texttt{active\_set\_lbfgs\_lin} (Python loops over the blocks).
+\item $(A,P,T)$ near the disk ($x\gtrsim0.94$): stadiums and ellipses
+cross; a local refinement or direct optimizations there
+(\cref{sec:apt-support}). Upper side in the support parametrization:
+triangles need 45 active constraints; corner-aware gradient (split of merged
+vertices by adjacent edge).
+\item Cost of the constrained solvers at $N=48$: about half of the wall time
+of the support run (serial per-sample QPs, Python loops over blocks).
 \item Results are not bitwise reproducible across Voronoi backends (rounding
 differences are amplified by the nonconvex optimization); only statistically.
 \end{itemize}

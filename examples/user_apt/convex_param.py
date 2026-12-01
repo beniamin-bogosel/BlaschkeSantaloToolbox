@@ -156,3 +156,13 @@ def xy_param(V, dV, solver="fem", tol=1e-9):
     c, s = Vm.mean(0), np.ptp(Vm, 0).max()
     y, G = xy_polygon((Vm - c) / s, solver)               # G (2, k, 2)
     return y, np.einsum("akd,kdn->an", G, dVm) / s
+
+
+def apt_support(p, solver="fem", merge=1e-6):
+    """(4 pi A/P^2, 8 pi T/A^2) and its Jacobian (2, N) for the support
+    parametrization p in R^N (module level: picklable for worker processes).
+    Requires the convexity inequalities convexity_matrix(N) @ p >= 0.
+    Vertices closer than merge * diameter are merged (at corners several
+    support vertices nearly coincide; pairs ~1e-8 apart are dropped by the
+    Delaunay triangulation); effect on T ~ merge, below the FEM accuracy."""
+    return xy_param(*support(p), solver=solver, tol=merge)

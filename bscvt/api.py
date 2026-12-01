@@ -86,8 +86,8 @@ class Result:
         path.json (metadata)."""
         arrays = {f"X{k}": s["X"] for k, s in enumerate(self.stages)}
         arrays["Y"] = self.Y
-        if self.X0 is not None:
-            arrays["X0"] = self.X0
+        if self.X0 is not None:               # not "X0": that is stage 0
+            arrays["Xinit"] = self.X0
         np.savez_compressed(f"{path}.npz", box=np.array(self.box), **arrays)
         meta = dict(problem=getattr(self.problem, "name", type(self.problem).__name__),
                     box=self.box, params=self.params,
@@ -108,7 +108,9 @@ class Result:
             st = dict(sm)
             st["X"] = dat[f"X{k}"]
             stages.append(st)
-        X0 = dat["X0"] if "X0" in dat.files else None
+        # initial samples: "Xinit"; files written before this fix stored them
+        # as "X0", overwriting stage 0 when run(..., X0=...) was given
+        X0 = dat["Xinit"] if "Xinit" in dat.files else None
         res = cls(problem, tuple(dat["box"]), stages, X0, meta.get("params"))
         if "Y" in dat.files:
             res._Y = dat["Y"]

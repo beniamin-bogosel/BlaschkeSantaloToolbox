@@ -85,8 +85,13 @@ def quality_mesh(V, h0):
     return P, T, edge, tpar
 
 
-def refine(P, T, edge, tpar, k):
-    """Midpoint refinement; boundary edge information carried over."""
+def refine(P, T, edge, tpar, k, V=None):
+    """Midpoint refinement; boundary edge information carried over.
+    V (the polygon): midpoints of mesh edges joining boundary nodes of two
+    adjacent polygon edges (not through their common vertex) are tested
+    geometrically. Such a mesh edge lies on the boundary when the common
+    vertex is flat (collinear neighbours, possibly reflex by round-off: the
+    Delaunay triangulation then skips it with a zero-area sliver)."""
     E = np.vstack([T[:, [1, 2]], T[:, [2, 0]], T[:, [0, 1]]])
     E.sort(axis=1)
     Eu, inv = np.unique(E, axis=0, return_inverse=True)
@@ -112,7 +117,19 @@ def refine(P, T, edge, tpar, k):
     prv = both & (e0 == (e1 + 1) % k) & (t0 == 0)          # end 0 is vertex e1+1
     newe[prv] = e1[prv]
     newt[prv] = (t1[prv] + 1) / 2
-    # an interior edge joining two boundary nodes of different edges: interior
+    if V is not None:
+        rest = np.flatnonzero(both & (newe < 0))
+        if len(rest):                                  # test against every polygon edge
+            Xm = P[Eu[rest]].mean(1)
+            for e in range(k):
+                A, AB = V[e], V[(e + 1) % k] - V[e]
+                L = np.linalg.norm(AB)
+                t = (Xm - A) @ AB / L ** 2
+                dist = np.abs(AB[0] * (Xm - A)[:, 1] - AB[1] * (Xm - A)[:, 0]) / L
+                on = (newe[rest] < 0) & (dist <= 1e-10 * L) & (t >= -1e-10) & (t <= 1 + 1e-10)
+                newe[rest[on]] = e
+                newt[rest[on]] = np.clip(t[on], 0.0, 1.0)
+    # otherwise an interior edge joining two boundary nodes of different edges: interior
     return P2, T2, np.r_[edge, newe], np.r_[tpar, newt]
 
 
@@ -217,7 +234,7 @@ def torsion(V, factor=FACTOR, levels=LEVELS):
     with np.errstate(divide="ignore", invalid="ignore"):     # checked below
         for lev in range(levels):
             if lev > 0:
-                P, T, edge, tpar = refine(P, T, edge, tpar, k)
+                P, T, edge, tpar = refine(P, T, edge, tpar, k, Wn)
             interior = np.flatnonzero(edge < 0)
             Th, _, g = p1_solve(P, T, interior)
             lam = node_velocities(Wn, P, edge, tpar)

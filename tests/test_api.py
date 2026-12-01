@@ -128,3 +128,16 @@ def test_finsler_hadwiger_run_stays_in_exact_diagram():
     res = bscvt.run(p, M0=15, nref=1, method="delaunay", seed=0, lloyd_iters=10,
                     alg2_iters=100, verbose=0)
     assert p.inside(res.Y).all()
+
+
+def test_save_load_keeps_stage0_with_given_X0(tmp_path):
+    # the initial samples used to be saved as "X0", overwriting stage 0
+    p = SumProd()
+    X0 = p.sample(12, rng=1)
+    res = bscvt.run(p, X0=X0, nref=1, seed=0, lloyd_iters=5, alg2_iters=40, verbose=0)
+    assert not np.array_equal(res.stages[0]["X"], X0)
+    res.save(tmp_path / "r")
+    r2 = Result.load(tmp_path / "r", p)
+    for a, b in zip(r2.stages, res.stages):
+        assert np.array_equal(a["X"], b["X"])
+    assert np.array_equal(r2.X0, X0)
