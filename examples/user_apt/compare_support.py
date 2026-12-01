@@ -3,6 +3,7 @@ with the reference families and with the direct optimizations of
 param_check.py. No evaluation of F.
 
     python examples/user_apt/compare_support.py [--support apt_support48_fem_r2
+        (or any run of run_support.py, e.g. apt_edges48_fem_r2)
         --hulls apt_m12_lightning_r2 apt_m12_freefem_r1]
 
 Tables:
@@ -15,7 +16,7 @@ Tables:
   * support values g = y - s x of the image sets in the 11 directions of
     param_check.py (min on the lower side, max on the upper side), against
     the reference and the best direct optimization (support48, hull12).
-Figure: <dir>/apt_support_compare.png (lower and upper close-ups).
+Figure: <dir>/<support run>_compare.png (lower and upper close-ups).
 """
 import argparse
 import json
@@ -119,7 +120,8 @@ def main():
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
-    Ys, Xs, _ = data[args.support]
+    Ys, Xs, meta = data[args.support]
+    vertices = cp.edges if "edge" in meta["problem"] else cp.support   # run_support.py --param
     Yh = data[args.hulls[0]][0]
     fig, axs = plt.subplots(1, 2, figsize=(13, 6))
     for ax, (xl, yl, which) in zip(axs, [((0.15, 1.0), (0.1, 1.0), "lower"),
@@ -135,7 +137,7 @@ def main():
             for i, x in enumerate(Xs):
                 if not (xl[0] < Ys[i, 0] < xl[1] and yl[0] < Ys[i, 1] < yl[1]):
                     continue
-                V = cp.support(x)[0]
+                V = vertices(x)[0]
                 V = (V - V.mean(0)) / np.ptp(V, 0).max() * 0.03
                 V = np.vstack([V, V[:1]])
                 ax.plot(Ys[i, 0] + V[:, 0], Ys[i, 1] + V[:, 1], "-", lw=0.5, c="tab:blue")
@@ -146,7 +148,7 @@ def main():
         ax.legend(fontsize=7, loc="upper left")
         ax.set_title(f"{which} side, {args.support}: M = {len(Ys)}", fontsize=9)
     fig.tight_layout()
-    out = os.path.join(d, "apt_support_compare.png")
+    out = os.path.join(d, args.support + "_compare.png")
     fig.savefig(out, dpi=130)
     print("\nsaved", out)
 

@@ -11,6 +11,13 @@ support (Bogosel, arXiv 2203.06981, Section 2): p in R^N, theta_i = 2 pi i/N,
     coincide).
 gauge (same paper, Section 5): gamma in R^N, gamma_i > 0, A_i = r_i / gamma_i;
     convex if gamma_{i+1} + gamma_{i-1} - 2 cos(h) gamma_i >= 0 (eq. (30)).
+edges: the same polygons (normals r_i) described by their edge lengths
+    l_i >= 0 (edge i has outer normal r_i and direction t_i; l = C p / sin h
+    for the support values p). Closure sum l_i t_i = 0 and the scale
+    sum l_i = 1 are eliminated: l_E (E = {0, N/3, 2N/3}) are affine in the
+    other N - 3 lengths z, and l_E >= 0 gives 3 linear inequalities on z
+    (edge_lengths(N)). Translations are not parameters; convexity is the
+    bounds z >= 0. Vertices V_k = sum_{i<k} l_i t_i.
 snn (Martinet, arXiv 2605.03520): gauge p(u) = beta LSE(W^T u), W (2, m),
     beta = exp(b), sampled at Nq unit vectors u_k: A_k = u_k / p(u_k). The
     polygon is inscribed in a convex set, hence convex, for every parameter
@@ -49,6 +56,46 @@ def support(p):
     dV[i, :, (i + 1) % N] += t / s2
     dV[i, :, (i - 1) % N] -= t / s2
     return V, dV
+
+
+def edge_lengths(N):
+    """Elimination for the edge-length parametrization: l = l0 + L z with
+    z in R^{N-3}; returns (l0, L, free, elim). The constraints l_elim >= 0
+    read -L[elim] z <= l0[elim]."""
+    assert N % 3 == 0, "N must be a multiple of 3 (eliminated normals 120 degrees apart)"
+    _, _, t = angles(N)
+    elim = np.array([0, N // 3, 2 * N // 3])
+    free = np.setdiff1d(np.arange(N), elim)
+    K = np.vstack([t.T, np.ones(N)])                  # K l = (0, 0, 1)
+    KE_inv = np.linalg.inv(K[:, elim])
+    l0, L = np.zeros(N), np.zeros((N, N - 3))
+    l0[elim] = KE_inv @ np.array([0.0, 0.0, 1.0])
+    L[free, np.arange(N - 3)] = 1.0
+    L[elim] = -KE_inv @ K[:, free]
+    return l0, L, free, elim
+
+
+def edges(z):
+    z = np.asarray(z, float)
+    N = len(z) + 3
+    l0, L, _, _ = edge_lengths(N)
+    _, _, t = angles(N)
+    l = l0 + L @ z
+    steps = l[:, None] * t                            # edge vectors
+    V = np.vstack([np.zeros(2), np.cumsum(steps[:-1], 0)])
+    dsteps = t[:, :, None] * L[:, None, :]            # (N, 2, n)
+    dV = np.concatenate([np.zeros((1, 2, N - 3)), np.cumsum(dsteps[:-1], 0)])
+    return V, dV
+
+
+def edges_of_polygon(P, N):
+    """Edge lengths (perimeter 1) of the polygon with normals r_i whose
+    support values are those of P; returns z (the free lengths)."""
+    p = support_of_polygon(P, N)
+    l = convexity_matrix(N) @ p / np.sin(2 * np.pi / N)
+    l = np.maximum(l, 0.0)
+    _, _, free, _ = edge_lengths(N)
+    return l[free] / l.sum()
 
 
 def gauge(g):
@@ -166,3 +213,67 @@ def apt_support(p, solver="fem", merge=1e-6):
     support vertices nearly coincide; pairs ~1e-8 apart are dropped by the
     Delaunay triangulation); effect on T ~ merge, below the FEM accuracy."""
     return xy_param(*support(p), solver=solver, tol=merge)
+
+
+def apt_edges(z, solver="fem", merge=1e-6):
+    """As apt_support for the edge-length parametrization (z: free lengths;
+    requires z >= 0 and the 3 inequalities of edge_lengths).
+
+    Jacobian through the support values of the edges, not through merged
+    vertex derivatives: the polygon is the intersection of the half-planes
+    x.r_e <= p_e; moving line e changes F by dF/dp_e = alpha_{a,e} + alpha_{b,e}
+    over its end vertices a, b, where G_a = alpha_{a,e} r_e + alpha_{a,e'} r_e'
+    splits the vertex gradient along the two adjacent normals (exact chain
+    rule; edges shorter than merge * diam have dF/dp_e = 0, as at a corner
+    the half-plane of a zero-length edge does not change the polygon to first
+    order). Then dF/dl = M^+ dF/dp (l = M p, M = C/sin h, translations
+    removed) and dF/dz = L^T dF/dl. This is used for y (T and A change to
+    second order when a corner is cut); x = 4 pi A/P^2 is differentiated
+    exactly in l (dA/dl = p, dP/dl = 1). Correct at corners, where the equal
+    split among merged copies of a vertex is not (xy_param)."""
+    from apt import xy_polygon
+    z = np.asarray(z, float)
+    N = len(z) + 3
+    l0, L, _, _ = edge_lengths(N)
+    _, r, t = angles(N)
+    V, _ = edges(z)
+    diam = np.ptp(V, 0).max()
+    groups = merge_groups(V, merge * diam)
+    if len(groups) < 3:
+        raise ValueError("degenerate polygon")
+    Vm = np.array([V[g].mean(0) for g in groups])
+    e_out = np.array([g[-1] for g in groups])          # edge leaving merged vertex a
+    c, s = Vm.mean(0), np.ptp(Vm, 0).max()
+    F, G = xy_polygon((Vm - c) / s, solver)             # G (2, k, 2), scaled vertices
+    G = G / s
+    g = np.zeros((2, N))
+    for a in range(len(groups)):
+        ein, eout = e_out[a - 1], e_out[a]
+        B = np.c_[r[ein], r[eout]]                       # G_a = B (alpha_in, alpha_out)
+        coef = np.linalg.solve(B, G[:, a, :].T)          # (2, 2): rows in/out, cols F
+        g[:, ein] += coef[0]
+        g[:, eout] += coef[1]
+    M = convexity_matrix(N) / np.sin(2 * np.pi / N)
+    S = np.block([[M, r], [r.T, np.zeros((2, 2))]])
+    l = l0 + L @ z
+    sol = np.linalg.solve(S, np.r_[np.c_[g.T, l], np.zeros((2, 3))])[:N]
+    dl = sol[:, :2].T                                    # (2, N)
+    # x: the perimeter is not differentiable in p at corners (cutting a corner
+    # changes P to first order), but A = l.M^+ l / 2 and P = sum l are smooth in l
+    p = sol[:, 2]
+    A, P = 0.5 * l @ p, l.sum()
+    dl[0] = 4 * np.pi * (p / P**2 - 2 * A / P**3)
+    return F, dl @ L
+
+
+def merge_groups(V, tol):
+    """Index groups of consecutive vertices closer than tol (cyclic)."""
+    groups = [[0]]
+    for i in range(1, len(V)):
+        if np.linalg.norm(V[i] - V[groups[-1][0]]) <= tol:
+            groups[-1].append(i)
+        else:
+            groups.append([i])
+    if len(groups) > 1 and np.linalg.norm(V[groups[-1][0]] - V[groups[0][0]]) <= tol:
+        groups[0] = groups.pop() + groups[0]
+    return groups

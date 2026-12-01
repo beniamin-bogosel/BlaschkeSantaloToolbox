@@ -167,7 +167,10 @@ convex polygons (discrete support and gauge functions [8], sublinear networks
 sides, and needs linear constraints. `run_support.py` computes the diagram in
 that parametrization with the toolbox (linear constraints, FEM solver; 159
 samples in 36 min with 4 workers) and `compare_support.py` compares it with
-the hull runs and the reference families.
+the hull runs and the reference families. `run_support.py --param edges`
+uses the edge lengths of the polygon with the same normals instead (convexity
+as bounds, closure and scale eliminated, Jacobian exact at corners); in the
+runs so far it gives a less accurate diagram at the same cost.
 
 ### Linear constraints on the parameters
 

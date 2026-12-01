@@ -1668,6 +1668,86 @@ hulls of the images of the support run (red) and of the hull run (grey),
 stadiums and isosceles triangles.}\label{fig:apt-support-compare}
 \end{figure}
 
+\subsection{Edge lengths (\texttt{run\_support.py --param edges})}\label{sec:apt-edges}
+A second parametrization of polygons with the normals $r_i$ (after a MATLAB
+code for the discrete Blaschke--Lebesgue problem: edge lengths as variables,
+area $\tfrac12\ell\cdot p$ with $p$ from the system
+$\bigl(\begin{smallmatrix}M&r\\r^T&0\end{smallmatrix}\bigr)$, constant width
+as $\ell_i+\ell_{i+N/2}=2\tan(\pi/N)$). Edge $i$ has outer normal $r_i$ and
+length $\ell_i\ge0$; $\ell=Mp$ with $M=C/\sin h$ for the support values $p$
+of the polygon (the $\ell_i$ are the left-hand sides of the convexity
+inequalities). Closure $\sum\ell_it_i=0$ and the scale $\sum\ell_i=1$ are
+eliminated: $\ell_E$, $E=\{0,N/3,2N/3\}$ (normals $120^\circ$ apart), are
+affine in the other $N-3$ lengths $z$, and $\ell_E\ge0$ are 3 linear
+inequalities; convexity is the bounds $z\ge0$ ($z\le\tfrac12$). Translations
+are not parameters. Vertices $V_k=\sum_{i<k}\ell_it_i$
+(\texttt{convex\_param.edges}, \texttt{apt\_edges}).
+
+\paragraph{Not the same polygons.} The vertices $A_i=p_ir_i+q_it_i$ of the
+support parametrization are the \emph{midpoints} of the edges of the
+polygon with normals $r_i$ and support values $p_i$ (the tangential
+coordinate of the midpoint of edge $i$ is $(p_{i+1}-p_{i-1})/(2\sin h)=q_i$);
+the edge-length polygon is that polygon itself (checked to $4\cdot10^{-15}$).
+The families coincide for triangles and as $N\to\infty$. With 48 normals an
+isosceles triangle has an apex angle multiple of $15^\circ$ (both
+parametrizations); chords between such triangles are at most $2\cdot10^{-4}$
+below the triangle curve for $x\in[0.1,0.55]$, and there is none with
+$x<0.10$.
+
+\paragraph{Jacobian at corners.} The polygon is the intersection of the
+half-planes $x\cdot r_e\le p_e$. Moving line $e$ changes $F$ by
+$\partial F/\partial p_e=\alpha_{a,e}+\alpha_{b,e}$ over its end vertices,
+where $G_a=\alpha_{a,e}r_e+\alpha_{a,e'}r_{e'}$ splits the vertex gradient
+along the two adjacent normals (exact chain rule); edges of zero length get
+$0$ (the half-plane of a zero-length edge does not change the polygon to
+first order). Then $\partial F/\partial\ell=M^+\partial F/\partial p$ and
+$\partial F/\partial z=L^T\partial F/\partial\ell$. This holds for $y$ ($T$
+and $A$ change to second order when a corner is cut) but not for $x$: the
+perimeter changes to first order. $x$ is differentiated exactly in $\ell$
+($\partial A/\partial\ell=p$, $\partial P/\partial\ell=1$). Against one-sided
+second-order differences at hulls with 33--38 zero edges: $x$ to round-off,
+$y$ within 0.1--0.6\% in 7 of 8 cases, 3.8\% in one; the equal split of
+merged vertices (\texttt{xy\_param}) was off by up to $0.2$. Away from
+corners both are identical ($4\cdot10^{-15}$).
+
+\paragraph{A stopping rule of the trust region.} The first full run stopped
+after 3 trust-region iterations at stages 1 and 2 (100 in the support run):
+all 3 steps were rejected and rejections counted towards the stall test
+(\texttt{patience}=3). The initial radius is $0.1\times$ the box width,
+$0.05$, while typical edge lengths are $\approx1/48$: a step can change an
+edge by more than its length, and near the disk and at triangle corners the
+linear model is poor (model error 3--5 times the predicted change at radius
+$5\cdot10^{-3}$; the error is of second order, the Jacobian is right). At
+radius $5\cdot10^{-4}$ the step decreases the energy. Rejected steps now
+only shrink the radii; the stage stops after 10 consecutive rejections
+(\texttt{reject\_patience}), after \texttt{patience} accepted steps without
+relative decrease $\ge$\texttt{ftol}, or when the radii vanish. The
+regression tests are bitwise unchanged on both backends, and the support
+run (100 iterations at every stage) is not affected.
+
+\paragraph{Run and comparison} ($M_0=20$, two refinements, same starting
+hulls). Gaps as in the comparison above (lower: lower hull minus stadiums;
+upper: triangle curve minus upper hull; last row: sum over the 11
+directions of $|g-g_{\rm ref}|$):
+\begin{center}
+\begin{tabular}{lcccc}
+& edges & edges (old stop) & support & hulls (lightning)\\\hline
+samples & 154 & 160 & 159 & 161\\
+wall time & 2370\,s & 427\,s & 2150\,s & \\
+energy & 0.12765 & 0.12797 & 0.12619 & \\
+lower side, $x=0.2$--$0.9$ & 0.0006--0.0051 & 0.0007--0.0069 & 0.0001--0.0013 & 0.004--0.036\\
+upper side, $x=0.1$--$0.55$ & 0.0003--0.0045 & 0.0003--0.0045 & 0.0001--0.0032 & $\le0.0006$\\
+11 directions & 0.0221 & 0.0266 & 0.0086 & 0.0886
+\end{tabular}
+\end{center}
+All samples feasible (violation $\le6\cdot10^{-16}$); 76 failed evaluations
+(thin polygons, polygons collapsed to a segment); median 17 zero edges per
+sample at the last stage; no image below the stadiums. In these runs the
+support parametrization gives the better diagram on both sides at the same
+cost; the speed-up of the first edge-length run (5 times) came from the
+premature stop. Both parametrizations are kept, selected by
+\texttt{--param}.
+
 %======================================================================
 \section{Plan: user-supplied, possibly expensive functionals}\label{sec:plan-pde}
 \emph{Status: the interface (\texttt{UserFunction}, \texttt{diagnose},
@@ -1813,8 +1893,9 @@ could be applied as a sparse/structured product.
 \item $(A,P,T)$ near the disk ($x\gtrsim0.94$): stadiums and ellipses
 cross; a local refinement or direct optimizations there
 (\cref{sec:apt-support}). Upper side in the support parametrization:
-triangles need 45 active constraints; corner-aware gradient (split of merged
-vertices by adjacent edge).
+triangles need 45 active constraints; corner-aware gradient for the
+support parametrization ($y$ by the split of \cref{sec:apt-edges}; $x$ has a
+genuine kink there).
 \item Cost of the constrained solvers at $N=48$: about half of the wall time
 of the support run (serial per-sample QPs, Python loops over blocks).
 \item Results are not bitwise reproducible across Voronoi backends (rounding

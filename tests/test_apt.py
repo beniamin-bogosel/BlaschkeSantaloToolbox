@@ -276,3 +276,47 @@ def test_fem_support_polygons_that_failed():
         Tr = ft.torsion(Vm)[0]
         A = 0.5 * np.sum(Vm[:, 0] * np.roll(Vm[:, 1], -1) - np.roll(Vm[:, 0], -1) * Vm[:, 1])
         assert abs(y[1] - 8 * np.pi * Tr / A ** 2) < 3e-5
+
+
+def test_convex_param_edge_lengths():
+    """Edge-length parametrization: the polygon with normals r_i and support
+    values p_i (closed, convex, perimeter 1); Jacobian equal to the vertex
+    chain rule away from corners and to one-sided differences at corners
+    (where the equal split among merged vertices of xy_param is wrong)."""
+    import convex_param as cp
+    from scipy.spatial import ConvexHull
+    N = 48
+    h = 2 * np.pi / N
+    rng = np.random.default_rng(1)
+
+    def hull_z():
+        Q = rng.uniform(-1, 1, (12, 2))
+        return cp.edges_of_polygon(Q[ConvexHull(Q).vertices], N)
+
+    l0, L, _, elim = cp.edge_lengths(N)
+    _, r, t = cp.angles(N)
+    Q = rng.uniform(-1, 1, (12, 2))
+    P = Q[ConvexHull(Q).vertices]
+    z = cp.edges_of_polygon(P, N)
+    l = l0 + L @ z
+    assert l.min() >= -1e-14 and np.isclose(l.sum(), 1.0)
+    assert np.allclose(l @ t, 0, atol=1e-14)                            # closed
+    p = cp.support_of_polygon(P, N)
+    H = p[:, None] * r + ((p * np.cos(h) - np.roll(p, 1)) / np.sin(h))[:, None] * t
+    per = np.linalg.norm(np.roll(H, -1, 0) - H, axis=1).sum()
+    V, dV = cp.edges(z)
+    assert np.allclose((H - H[0]) / per, V, atol=1e-13)
+    assert np.allclose(dV, _fd_vertices(cp.edges, z), atol=1e-7)
+    # away from corners: same Jacobian as the vertex chain rule
+    zi = 0.5 * z + 0.5 * np.full(N - 3, 1 / N)
+    assert np.abs(cp.apt_edges(zi)[1] - cp.xy_param(*cp.edges(zi), tol=1e-6)[1]).max() < 1e-12
+    # at corners (30+ zero edges): one-sided second-order differences toward another sample
+    for _ in range(2):
+        z = hull_z()
+        dz = hull_z() - z
+        assert ((l0 + L @ z) < 1e-12).sum() >= 30
+        F, J = cp.apt_edges(z)
+        e = 1e-4
+        fd = (4 * cp.apt_edges(z + e * dz)[0] - 3 * F - cp.apt_edges(z + 2 * e * dz)[0]) / (2 * e)
+        assert abs(J[0] @ dz - fd[0]) < 1e-4 * abs(fd[0])               # x: exact in l
+        assert abs(J[1] @ dz - fd[1]) < 0.02 * np.abs(fd).max()           # y: FEM gradient

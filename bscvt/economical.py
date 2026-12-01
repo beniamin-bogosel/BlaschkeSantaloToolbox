@@ -170,7 +170,7 @@ class _ModelObjective:
 
 
 def cvt_trust_region(problem, X0, box=None, maxiter=50, inner_iters=100,
-                     delta0=0.1, ftol=1e-9, patience=3, model_tol=0.5,
+                     delta0=0.1, ftol=1e-9, patience=3, model_tol=0.5, reject_patience=10,
                      m=15, verbose=0, Y=None, J=None):
     """Variational CVT (Algorithm 2) with a linear model of F and trust radii.
 
@@ -190,7 +190,12 @@ def cvt_trust_region(problem, X0, box=None, maxiter=50, inner_iters=100,
       5. Delta_i is enlarged for accurate samples that used their full trust
          radius, reduced for samples that were not moved.
     Stops after maxiter outer iterations, when the relative energy decrease
-    stays below ftol for `patience` iterations, or when all radii vanish.
+    of accepted steps stays below ftol for `patience` iterations, after
+    `reject_patience` consecutive rejected steps (radii reduced >= 2^10
+    times), or when all radii vanish. (Rejected steps used to count towards
+    `patience`: with parameters small compared with the box width, e.g.
+    edge lengths ~1/N in [0, 1/2], three rejections at too large radii ended
+    the stage.)
     """
     box = box if box is not None else problem.box
     X = np.array(X0, float, copy=True)
@@ -206,7 +211,7 @@ def cvt_trust_region(problem, X0, box=None, maxiter=50, inner_iters=100,
     dmin = 1e-10 * width
     hist = [(0, G, 0, 0.0, 0.0)]
     t0 = time.perf_counter()
-    stall = 0
+    stall = reject = 0
     for k in range(1, maxiter + 1):
         lo = np.maximum(lb - X, -delta[:, None])
         hi = np.minimum(ub - X, delta[:, None])
@@ -263,16 +268,19 @@ def cvt_trust_region(problem, X0, box=None, maxiter=50, inner_iters=100,
             rel = (G - best_G) / max(abs(G), 1e-300)
             G = best_G
             stall = stall + 1 if rel < ftol else 0
+            reject = 0
             nacc = int(good.sum())
         else:
+            # rejected step: only the radii shrink (a rejection says the radius
+            # is too large for the linear model, not that the energy is stationary)
             delta = np.where(ratio > model_tol, 0.25, 0.5) * delta
             nacc = 0
-            stall += 1
+            reject += 1
         hist.append((k, G, nacc, float(pred), time.perf_counter() - t0))
         if verbose:
             print(f"  TR {k:3d}  E = {G:.8f}  accepted {nacc}/{M}  "
                   f"pred {pred:.2e}  median Delta {np.median(delta):.2e}")
-        if stall >= patience or delta.max() < dmin:
+        if stall >= patience or reject >= reject_patience or delta.max() < dmin:
             break
     return dict(X=X, Y=Y, J=J, f=G, nit=len(hist) - 1, history=np.array(hist),
                 message="trust region", time=time.perf_counter() - t0)
