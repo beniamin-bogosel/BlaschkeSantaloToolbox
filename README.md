@@ -218,7 +218,8 @@ Things to know:
 | `bscvt.api` | `run` (Algorithm 3) and `Result` (plot, save/load, boundary samples) |
 | `bscvt.problem` | `Problem` base class, `FunctionProblem`, `ScaledProblem`, `check_jacobian`, `estimate_box` |
 | `bscvt.problems` | examples: `TrDet(d)`, `ConvexShapes(n)`, `FinslerHadwiger()` (see below) |
-| `bscvt.geometry` | area, perimeter, polar moment of polygons with vertex gradients |
+| `bscvt.geometry` | area, perimeter, first and polar moments of polygons with vertex gradients |
+| `bscvt.shapes` | `RoofFloor(N)`: general convex polygons with bound constraints only (concave roof over a convex floor; vertices linear in the parameters) |
 | `bscvt.voronoi` | Voronoi cells clipped to a rectangle; exact areas, centroids, CVT energy and gradient |
 | `bscvt.objective` | `CVTObjective`: H = G ∘ F and its gradient (Algorithm 2) |
 | `bscvt.optim` | `active_set_lbfgs`: bound-constrained projected two-metric L-BFGS; `active_set_lbfgs_lin`: block-separable linear constraints |

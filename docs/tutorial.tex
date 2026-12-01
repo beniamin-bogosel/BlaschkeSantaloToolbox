@@ -102,7 +102,7 @@ optimization down; they are outside the scope of this tutorial.
 \node[user] (prob) {\code{problem.py}\\ \code{Problem}, \code{FunctionProblem}};
 \node[user, right=of prob] (user) {\code{user.py}\\ \code{UserFunction}};
 \node[user, right=of user] (diag) {\code{diagnose.py}\\ \code{diagnose}, \code{check\_jacobian}};
-\node[user, right=of diag] (lib) {\code{problems/}, \code{geometry.py}\\ built-in maps, helpers};
+\node[user, right=of diag] (lib) {\code{problems/}, \code{geometry.py},\\ \code{shapes.py}: maps, helpers};
 % driver
 \node[drv, below=0.9cm of user, xshift=1.6cm, minimum width=6.4cm] (run) {\code{api.py}: \code{run(problem, ...)} $\to$ \code{Result}\\
 box, strategy, normalization};
@@ -152,7 +152,8 @@ result.}\label{fig:schema}
 batches, in parallel processes, with a cache and failure handling\\
 \code{diagnose.py} & \code{diagnose(problem)}: timing, shapes, Jacobian against finite differences, smoothness probe\\
 \code{problems/} & built-in maps: \code{TrDet(d)}, \code{ConvexShapes(n)}, \code{FinslerHadwiger()}\\
-\code{geometry.py} & area, polar moment and length of polygons with gradients (for shape problems)\\
+\code{geometry.py} & area, first and polar moments, length of polygons with gradients (for shape problems)\\
+\code{shapes.py} & \code{RoofFloor(N)}: general convex polygons with bounds only (\cref{sec:ex4})\\
 \midrule
 \multicolumn{2}{@{}l}{\emph{Running}}\\
 \code{api.py} & \code{run(problem, ...)}: initial samples, box, strategy, multigrid; \code{Result} (stages, save/load, boundary, plots)\\
@@ -174,7 +175,7 @@ batches, in parallel processes, with a cache and failure handling\\
 \code{plotting.py} & \code{plot\_diagram}, \code{plot\_stages}, \code{plot\_boundary} (matplotlib)\\
 \midrule
 \multicolumn{2}{@{}l}{\emph{Repository}}\\
-\code{examples/} & scripts: \code{tutorial/} (the four examples of this document, user codes \code{polygons.py}, \code{graph\_shapes.py}), \code{custom\_problem.py}, \code{section3.py}, \code{section5.py}, \code{user\_*/} (user codes)\\
+\code{examples/} & scripts: \code{tutorial/} (the four examples of this document, user code \code{polygons.py}), \code{custom\_problem.py}, \code{section3.py}, \code{section5.py}, \code{user\_*/} (user codes)\\
 \code{tests/} & \code{pytest} suite (at most 4 cores: one BLAS thread per process, \code{tests/conftest.py}); bitwise regression tests with \code{BSCVT\_REGRESSION=1}\\
 \code{docs/} & this tutorial; \code{notes.tex} (development notes, experiments)\\
 \bottomrule
@@ -403,11 +404,11 @@ process on one core (one BLAS thread), with the native Voronoi backend.
 Symmetric $2\times2$ matrices with entries in $[-1,1]$: $n=3$,
 $F(A)=(\operatorname{tr}A,\det A)$.
 \lstinputlisting[firstline=7]{../examples/tutorial/ex1_builtin.py}
-Output (18\,s):
+Output (8\,s):
 \begin{lstlisting}[style=out]
 stage 0: M =     30  E = 19.876004  time = 0.5s
-stage 1: M =    121  E = 19.281132  time = 1.2s
-stage 2: M =    581  E = 19.190851  time = 13.0s
+stage 1: M =    121  E = 19.281132  time = 1.0s
+stage 2: M =    581  E = 19.190851  time = 4.7s
 boundary samples: 132 of 581
 \end{lstlisting}
 The energy $E$ is that of the whole box $D=[-2.5,2.5]^2$, most of which lies
@@ -427,12 +428,12 @@ Monic cubics $t^3+at^2+bt+c$ with $(a,b,c)\in[-1,1]^3$, $F=(\text{discriminant},
 \ \text{sum of the squared roots})=(D,\ a^2-2b)$, with the exact Jacobian. The
 two outputs have very different ranges, hence \code{normalize=True}.
 \lstinputlisting[firstline=8, lastline=46]{../examples/custom_problem.py}
-Output (23\,s):
+Output (9\,s):
 \begin{lstlisting}[style=out]
 Jacobian check (relative error): 3.544312403534037e-11
-stage 0: M =     30  E = 0.014268082  time = 1.2s
-stage 1: M =    121  E = 0.012697461  time = 5.2s
-stage 2: M =    606  E = 0.012410984  time = 13.7s
+stage 0: M =     30  E = 0.014268082  time = 1.4s
+stage 1: M =    121  E = 0.012697461  time = 1.4s
+stage 2: M =    606  E = 0.012410984  time = 4.7s
 boundary samples: 118 of 606
 \end{lstlisting}
 
@@ -463,15 +464,15 @@ on $X$, also where edges have zero length (corners). The user code
 \code{examples/tutorial/polygons.py} computes $F$ and $DF$ for a batch of
 polygons; the problem:
 \lstinputlisting[firstline=28, lastline=46]{../examples/tutorial/ex3_polygons.py}
-Output (350\,s):
+Output (91\,s):
 \begin{lstlisting}[style=out]
 diagnose: n = 12, 3 samples
   Jacobian vs finite differences: relative error 1.98e-09
   deviation from a quadratic along a segment: 7.66e-05
-0.03 ms per evaluation: strategy 'standard'
-stage 0: M =     20  E = 0.089979067  time = 54.1s
-stage 1: M =     38  E = 0.088475864  time = 84.9s
-stage 2: M =    113  E = 0.085431286  time = 171.7s
+0.0261 ms per evaluation: strategy 'standard'
+stage 0: M =     20  E = 0.089979067  time = 19.3s
+stage 1: M =     38  E = 0.088475864  time = 19.0s
+stage 2: M =    113  E = 0.085431286  time = 40.6s
 largest constraint violation: 7.216449660063518e-16
 \end{lstlisting}
 All samples are feasible to round-off. Points and segments (zero area)
@@ -516,7 +517,8 @@ threshold of \code{"auto"} (1\,ms per sample), so the economical strategy
 was chosen, and its constrained subproblems took most of the time; 138
 evaluations failed (degenerate polygons, rejected); final energy $0.08708$
 with 174 samples. For a cheap map, write it vectorized; \code{UserFunction}
-pays off when one evaluation costs milliseconds or more.
+pays off when one evaluation costs milliseconds or more (the vectorized
+run above took 91\,s).
 
 \begin{figure}[ht]
 \centering
@@ -565,24 +567,27 @@ angle for round shapes, and at most $4h$ for a set of height $h$ (the slope
 of $f$ left of $x_l$ is at most $h/x_l$, right of $x_l$ at least $-h/(1-x_l)$).
 Rotated so that its diameter is horizontal, a convex set has $h\le1$, so the
 roof and floor interpolating its boundary at the grid abscissae lie in the
-box (\code{graph\_shapes.from\_polygon}, used for the starting samples).
+box (\code{RoofFloor.from\_polygon}, used for the starting samples).
 \item \emph{Triangles are exact} when, after a rotation, their middle vertex
 lies above a grid node, which rotations allow; corners are sharp, edges can
 have any direction.
 \end{itemize}
-The user code \code{examples/tutorial/graph\_shapes.py} computes $F$ and $DF$
-for a batch of parameter vectors; the problem (with starting samples from
-hulls of random points):
-\lstinputlisting[firstline=30, lastline=54]{../examples/tutorial/ex4_graphs.py}
-Output with $N=24$ ($n=49$; 218\,s):
+The parametrization is in the package, \code{bscvt.shapes.RoofFloor(N)}:
+\code{bounds()}, \code{vertices(Z)} (a batch of polygons), \code{chain(G)}
+(gradients with respect to the vertices $\to$ gradients with respect to the
+parameters), \code{perimeter(Z)} (exact and smooth), \code{from\_polygon(P)} and
+\code{sample(M)} (hulls of random points). A problem on it only has to
+compute its functionals from the vertices, here with \code{bscvt.geometry}:
+\lstinputlisting[firstline=30, lastline=67]{../examples/tutorial/ex4_graphs.py}
+Output with $N=24$ ($n=49$; 64\,s):
 \begin{lstlisting}[style=out]
 diagnose: n = 49, 3 samples
   Jacobian vs finite differences: relative error 9.85e-09
   deviation from a quadratic along a segment: 6.60e-08
-0.0368 ms per evaluation: strategy 'standard'
-stage 0: M =     20  E = 0.083201941  time = 24.0s
-stage 1: M =     82  E = 0.080571767  time = 36.4s
-stage 2: M =    404  E = 0.080192152  time = 95.9s
+0.03 ms per evaluation: strategy 'standard'
+stage 0: M =     20  E = 0.083201941  time = 7.3s
+stage 1: M =     82  E = 0.080569081  time = 12.0s
+stage 2: M =    402  E = 0.08018996  time = 29.0s
 \end{lstlisting}
 
 \paragraph{Comparison} with example~3 and with an earlier run on hulls of
@@ -594,32 +599,32 @@ side (not convex): highest image in each interval of $x$.
 \begin{tabular}{@{}lcccccccc@{}}
 \toprule
 lower side, $x=$ & 0.2 & 0.3 & 0.4 & 0.5 & 0.6 & 0.7 & 0.8 & 0.9\\\midrule
-ex.~4, roof/floor (404) & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 0\\
-ex.~3, support (113) & $+0.0001$ & $+0.0006$ & $+0.0015$ & $+0.0030$ & $+0.0056$ & $+0.0096$ & $+0.0161$ & $+0.0239$\\
-12-point hulls (914) & $+0.0017$ & $+0.0022$ & $+0.0028$ & $+0.0034$ & $+0.0082$ & $+0.0143$ & $+0.0195$ & $+0.0340$\\\bottomrule
+ex.~4, roof/floor (402) & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 0\\
+ex.~3, support (113) & $+0.0001$ & $+0.0006$ & $+0.0015$ & $+0.0030$ & $+0.0056$ & $+0.0097$ & $+0.0161$ & $+0.0239$\\
+12-point hulls (914) & $+0.0017$ & $+0.0021$ & $+0.0028$ & $+0.0034$ & $+0.0082$ & $+0.0144$ & $+0.0195$ & $+0.0340$\\\bottomrule
 \end{tabular}
 
 \smallskip
 \begin{tabular}{@{}lccccccc@{}}
 \toprule
 upper side, $x\in$ & $[.05,.15)$ & $[.15,.25)$ & $[.25,.35)$ & $[.35,.45)$ & $[.45,.55)$ & $[.55,.65)$ & $[.65,.75)$\\\midrule
-ex.~4, roof and floor & 0.1823 & 0.3074 & 0.4192 & 0.5691 & 0.7302 & 0.8449 & 0.9243\\
+ex.~4, roof and floor & 0.1825 & 0.3076 & 0.4194 & 0.5696 & 0.7303 & 0.8450 & 0.9245\\
 ex.~3, support values & 0.1057 & 0.1915 & 0.3193 & 0.4962 & 0.6460 & 0.8270 & 0.9022\\
 hulls of 12 points & 0.1653 & 0.2999 & 0.4251 & 0.5699 & 0.7266 & 0.8562 & 0.9196\\\bottomrule
 \end{tabular}
 \end{center}
-On one core, example~4 gives 404 samples with 49 parameters in 218\,s,
-example~3 gives 113 samples with 12 parameters in 350\,s. Example~4 has the
+On one core, example~4 gives 402 samples with 49 parameters in 64\,s,
+example~3 gives 113 samples with 12 parameters in 91\,s. Example~4 has the
 lowest lower side everywhere, and its upper side is comparable to that of
-the hull run (within $-0.012$ to $+0.017$ per interval), far above example~3.
-The isosceles triangles are not the upper boundary of this diagram: 27
+the hull run (within $-0.011$ to $+0.017$ per interval), far above example~3.
+The isosceles triangles are not the upper boundary of this diagram: 31
 images of example~4 and 33 of the hull run lie above their curve (by up to
-$0.026$ and $0.028$).
+$0.038$ and $0.028$).
 
 \begin{figure}[ht]
 \centering
 \includegraphics[width=0.62\textwidth]{figures/tutorial_graphs.png}
-\caption{Example 4 (roof and floor, $N=24$, bounds only): images of the 404
+\caption{Example 4 (roof and floor, $N=24$, bounds only): images of the 402
 samples, some of the polygons drawn at their images, and the regular 3- to
 8-gons (black; images that coincide with them are hidden by the
 markers).}\label{fig:ex4}

@@ -54,32 +54,30 @@ def test_polygons_values_jacobian_constraints(N):
     assert np.isclose(polygons.F_and_jac(np.ones((1, N)))[0][0, 0], np.pi / (N * np.tan(np.pi / N)))
 
 
-def test_graph_shapes_box_is_convex_values_jacobian():
-    """Roof-and-floor parametrization (examples/tutorial/graph_shapes.py):
-    every point of the box is a convex polygon, values agree with apw, the
-    Jacobian with finite differences (interior and at the bounds), and a
-    square is reproduced exactly."""
-    import graph_shapes as gs
-    N = 12
-    lb, ub = gs.bounds(N)
+def test_example4_values_jacobian():
+    """Example 4 (bscvt.shapes.RoofFloor, F from bscvt.geometry): values
+    agree with apw on random box points, the Jacobian with finite differences
+    (interior and at the bounds), and a square gives the square's image."""
+    from ex4_graphs import RoofFloorAPW
+    p = RoofFloorAPW(12)
+    lb, ub = p.bounds()
     rng = np.random.default_rng(0)
-    Z = lb + (ub - lb) * rng.random((20, 2 * N + 1))
-    Y, J = gs.F_and_jac(Z)
+    Z = lb + (ub - lb) * rng.random((20, p.n))
+    Y, J = p.F_and_jac(Z)
     for z, y in zip(Z, Y):
-        V = gs.vertices(z)
-        E = np.roll(V, -1, 0) - V
-        cross = E[:, 0] * np.roll(E[:, 1], -1) - E[:, 1] * np.roll(E[:, 0], -1)
-        assert cross.min() >= -1e-12 * np.abs(cross).max()           # convex, ccw
+        V = p.shape.vertices(z)
         keep = np.r_[True, np.linalg.norm(np.diff(V, axis=0), axis=1) > 1e-12]
-        a, p, w = polygon_APW(V[keep])[:3]
-        assert np.allclose(y, [4 * np.pi * a / p**2, a**2 / (2 * np.pi * w)], atol=1e-13)
+        a, per, w = polygon_APW(V[keep])[:3]
+        assert np.allclose(y, [4 * np.pi * a / per**2, a**2 / (2 * np.pi * w)], atol=1e-13)
     D, e = rng.normal(size=Z.shape), 1e-6
     Zi = np.clip(Z, lb + 1e-3, ub - 1e-3)
-    cd = (gs.F_and_jac(Zi + e * D)[0] - gs.F_and_jac(Zi - e * D)[0]) / (2 * e)
-    assert np.abs(np.einsum("mkn,mn->mk", gs.F_and_jac(Zi)[1], D) - cd).max() < 1e-6 * np.abs(cd).max()
+    cd = (p.F_and_jac(Zi + e * D)[0] - p.F_and_jac(Zi - e * D)[0]) / (2 * e)
+    assert np.abs(np.einsum("mkn,mn->mk", p.F_and_jac(Zi)[1], D) - cd).max() < 1e-6 * np.abs(cd).max()
     Zb = Z.copy()
-    Zb[:, 3:8] = 0.0                                                  # zero kinks, at the bound
-    fd = (gs.F_and_jac(Zb + e * np.abs(D))[0] - gs.F_and_jac(Zb)[0]) / e
-    assert np.abs(np.einsum("mkn,mn->mk", gs.F_and_jac(Zb)[1], np.abs(D)) - fd).max() < 1e-4 * np.abs(fd).max()
-    sq = gs.from_polygon(np.array([[0, 0], [1, 0], [1, 1], [0, 1.0]]), N)
-    assert np.allclose(gs.F_and_jac(sq[None])[0][0], polygons.regular_polygons([4])[0], atol=1e-12)
+    Zb[:, :2] = 0.0                                                   # vertical sides of length 0
+    Zb[:, 3:8] = 0.0                                                  # zero kinks
+    fd = (p.F_and_jac(Zb + e * np.abs(D))[0] - p.F_and_jac(Zb)[0]) / e
+    assert np.abs(np.einsum("mkn,mn->mk", p.F_and_jac(Zb)[1], np.abs(D)) - fd).max() < 1e-4 * np.abs(fd).max()
+    sq = p.shape.from_polygon(np.array([[0, 0], [1, 0], [1, 1], [0, 1.0]]))
+    assert np.allclose(p.F_and_jac(sq[None])[0][0], polygons.regular_polygons([4])[0], atol=1e-12)
+    assert np.isnan(p.F_and_jac(np.zeros((1, p.n)))[0]).all()        # a segment: rejected

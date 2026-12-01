@@ -1,9 +1,9 @@
 """Tutorial, example 4: general convex polygons with bound constraints only.
 
 The region between a concave roof and a convex floor over [0, 1]
-(graph_shapes.py): every point of the parameter box is a convex polygon, so
-the problem has no linear constraints. F = (4 pi A/P^2, A^2/(2 pi W)) as in
-example 3.
+(bscvt.shapes.RoofFloor): every point of the parameter box is a convex
+polygon, so the problem has no linear constraints.
+F = (4 pi A/P^2, A^2/(2 pi W)) as in example 3, from bscvt.geometry.
 
     python examples/tutorial/ex4_graphs.py [N]
 """
@@ -18,37 +18,50 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
-from scipy.spatial import ConvexHull
 
 import bscvt
+from bscvt import geometry
+from bscvt.shapes import RoofFloor
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import graph_shapes as gs                           # noqa: E402  (user code)
-import polygons                                     # noqa: E402
+import polygons                                     # noqa: E402  (reference points only)
 
 
-class GraphShapes(bscvt.Problem):
+class RoofFloorAPW(bscvt.Problem):
     def __init__(self, N=24):
-        self.N, self.n = N, 2 * N + 1
-        self.lb, self.ub = gs.bounds(N)             # bounds only
+        self.shape = RoofFloor(N)                   # n = 2N + 1 parameters
+        self.n = self.shape.n
+        self.lb, self.ub = self.shape.bounds()      # bounds only
         self.box = (-0.05, 1.05, -0.05, 1.05)
         self.name = f"(4 pi A/P^2, A^2/(2 pi W)), roof and floor, N={N}"
 
-    def F_and_jac(self, X):
-        return gs.F_and_jac(X)
+    def F_and_jac(self, X):                         # (M, n) -> (M, 2), (M, 2, n)
+        s = self.shape
+        V = s.vertices(X)
+        A, gA = geometry.area(V)                    # values and vertex gradients
+        S, gS = geometry.first_moment(V)
+        W0, gW0 = geometry.polar_moment(V)          # about the origin
+        P, dP = s.perimeter(X)                      # exact, smooth in the parameters
+        with np.errstate(divide="ignore", invalid="ignore"):
+            diam = np.ptp(V[..., 1], axis=1).clip(min=1.0)
+            A = np.where(A > 1e-8 * diam**2, A, np.nan)     # segments: rejected
+            SS = np.sum(S * S, 1)
+            W = W0 - SS / A                         # about the centroid
+            gW = gW0 - (2 * np.einsum("mk,mkjd->mjd", S, gS) * A[:, None, None]
+                        - SS[:, None, None] * gA) / A[:, None, None] ** 2
+            dA, dW = s.chain(gA), s.chain(gW)       # gradients with respect to X
+            Y = np.c_[4 * np.pi * A / P**2, A**2 / (2 * np.pi * W)]
+            Jx = 4 * np.pi * (dA / P[:, None] ** 2 - 2 * (A / P**3)[:, None] * dP)
+            Jy = (2 * (A * W)[:, None] * dA - (A**2)[:, None] * dW) / (2 * np.pi * W[:, None] ** 2)
+        return Y, np.stack([Jx, Jy], 1)
 
     def sample(self, M, rng=None):                  # hulls of 12 random points
-        rng = np.random.default_rng(rng)
-        X = []
-        for _ in range(M):
-            Q = rng.uniform(-1, 1, (12, 2))
-            X.append(gs.from_polygon(Q[ConvexHull(Q).vertices], self.N))
-        return np.array(X)
+        return self.shape.sample(M, rng)
 
 
 if __name__ == "__main__":
     N = int(sys.argv[1]) if len(sys.argv) > 1 else 24
-    p = GraphShapes(N)
+    p = RoofFloorAPW(N)
     bscvt.diagnose(p)
     res = bscvt.run(p, M0=20, nref=2, seed=0)
     print(res.summary())
@@ -60,7 +73,7 @@ if __name__ == "__main__":
     R = polygons.regular_polygons()                 # reference points
     ax.plot(*R.T, "ko", ms=4, label="regular 3- to 8-gons")
     for x, y in zip(res.X[::4], Y[::4]):             # some shapes at their images
-        V = gs.vertices(x)
+        V = p.shape.vertices(x)
         V = (V - V.mean(0)) / np.ptp(V, 0).max() * 0.05
         ax.fill(y[0] + V[:, 0], y[1] + V[:, 1], fc="none", ec="tab:blue", lw=0.6)
     ax.set_xlabel(r"$4\pi A/P^2$")
