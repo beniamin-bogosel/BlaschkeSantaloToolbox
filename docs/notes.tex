@@ -1748,6 +1748,113 @@ cost; the speed-up of the first edge-length run (5 times) came from the
 premature stop. Both parametrizations are kept, selected by
 \texttt{--param}.
 
+\subsection{Roof and floor (\texttt{run\_support.py --param roof})}\label{sec:apt-roof}
+\texttt{bscvt.shapes.RoofFloor}$(N)$ (the tutorial, \texttt{docs/tutorial.tex},
+example~4): after a similarity the shape is the region between a concave roof
+$f$ and a convex floor $g$ over $[0,1]$; on the grid
+$x_j=(1-\cos(\pi j/N))/2$,
+$f=e_0(1-x)+(e_1+\gamma)x+\sum_lk_l\psi_l$, $g=\gamma x-\sum_l\kappa_l\psi_l$ with
+tents $\psi_l$ (concave, zero at $0$ and $1$) and $e_0,e_1,k,\kappa\ge0$.
+Every point of the box is a convex polygon ($2N+2$ vertices, linear in the
+$n=2N+1$ parameters): \emph{bounds only}, no linear constraints. $N=24$
+($n=49$, 50 vertices, the size of the support run).
+
+\paragraph{The map} (\texttt{convex\_param.apt\_roof}). $A$ and $P$ exact
+(\texttt{bscvt.geometry}, \texttt{RoofFloor.perimeter}: the vertical sides
+contribute $e_0+e_1$, so $P$ is smooth also where they have length 0); $T$
+from the FEM on the polygon with merged vertices (closer than $10^{-6}$ diam:
+the two vertices at $x=0$ or $1$ when a vertical side has length 0, the usual
+case since the ends of a diameter are vertices). The gradient of a merged
+vertex is split along its two adjacent edge normals,
+$G=\alpha n_{\rm in}+\beta n_{\rm out}$: the first copy gets $\alpha n_{\rm
+in}$, the last $\beta n_{\rm out}$ (the split of \cref{sec:apt-edges}; the
+equal split of \texttt{fem\_torsion} is wrong when one copy moves and the
+other does not, as when a vertical side opens). Against one-sided
+second-order differences at four hulls with $e_0=e_1=0$, in directions that
+open both vertical sides: $x$ exact, $y$ to $10^{-4}$ relative. (The
+\texttt{diagnose} check at random box points flags the Jacobian: those are
+shapes about 16 times higher than wide, where the FEM remeshing noise,
+$\approx6\cdot10^{-8}$ in $y$, dominates differences with steps $10^{-6}$; with
+step $10^{-3}$ the Jacobian agrees to about 1\%.)
+
+\paragraph{Run} ($M_0=20$, two Delaunay refinements, starting samples from
+hulls of 12 random points, 4 workers, on a quiet machine): $20\to55\to177$
+samples, 1726\,s (1623\,s evaluations, 103\,s Voronoi and optimizer);
+energies $0.12920$, $0.12702$, $0.12610$; 181 failed evaluations (0.5\%:
+polygons too thin for the FEM, a few degenerate meshes and flat polygons);
+$TP^2/A^3\in[0.3365,0.6666]$.
+
+\paragraph{Comparison} (\texttt{compare\_support.py}; as in
+\cref{sec:apt-support}):
+\begin{center}\small
+\begin{tabular}{lccc}
+& roof, $N=24$ & support, $N=48$ & hulls of 12 points\\\hline
+samples, wall time & 177, 1726\,s & 159, 2150\,s & 161\\
+of which outside the evaluations & 103\,s & 1003\,s & \\
+lower side, $x=0.2$--$0.9$ & 0.0004--0.0019 & 0.0001--0.0013 & 0.004--0.036\\
+upper side, $x=0.1$--$0.55$ & 0.0000--0.0005 & 0.0001--0.0032 & 0.0000--0.0006\\
+triangle--square chord exceeded by & $+0.0008$ & $+0.0009$ & $+0.0009$
+\end{tabular}
+
+\smallskip
+\begin{tabular}{lcccccccc}
+lower side, $x=$ & 0.2 & 0.3 & 0.4 & 0.5 & 0.6 & 0.7 & 0.8 & 0.9\\\hline
+roof & 0.0016 & 0.0014 & 0.0019 & 0.0015 & 0.0014 & 0.0013 & 0.0012 & 0.0004\\
+support & 0.0001 & 0.0002 & 0.0004 & 0.0003 & 0.0006 & 0.0007 & 0.0013 & 0.0006
+\end{tabular}
+\end{center}
+Support values $g=y-sx$ in the directions of \texttt{param\_check} (reference;
+roof; support run; hull run):
+\begin{center}\small
+\begin{tabular}{lcccc}
+direction & reference & roof & support run & hull run\\\hline
+low, $x\approx0.3$ & $-0.02645$ & $-0.02550$ & $-0.02628$ & $-0.01911$\\
+low, $x\approx0.5$ & $-0.08660$ & $-0.08546$ & $-0.08633$ & $-0.07987$\\
+low, $x\approx0.6$ & $-0.13766$ & $-0.13634$ & $-0.13711$ & $-0.12753$\\
+low, $x\approx0.7$ & $-0.20452$ & $-0.20325$ & $-0.20385$ & $-0.19005$\\
+low, $x\approx0.8$ & $-0.28361$ & $-0.28248$ & $-0.28235$ & $-0.26486$\\
+low, $x\approx0.9$ & $-0.35694$ & $-0.35489$ & $-0.35522$ & $-0.32672$\\
+up, $x\approx0.20$ & $0.00920$ & $0.00874$ & $0.00920$ & $0.00920$\\
+up, $x\approx0.40$ & $0.04299$ & $0.04300$ & $0.04175$ & $0.04302$\\
+up, $x\approx0.55$ & $0.07732$ & $0.07731$ & $0.07703$ & $0.07734$\\
+up, chord 3--4 & $0.19799$ & $0.19877$ & $0.19892$ & $0.19893$\\
+up, chord 4--5 & $0.33308$ & $0.33144$ & $0.33154$ & $0.33308$
+\end{tabular}
+\end{center}
+\begin{itemize}
+\item The upper side matches the hull run and the references (isosceles
+triangles: within $5\cdot10^{-4}$; $0.04300$ against $0.04299$ at $x\approx0.4$,
+where the support run reaches $0.04175$). A triangle also has most of its
+parameters at a bound here (straight floor: all $\kappa_l=0$; one kink of
+the roof; closed vertical sides), but these are bounds, handled directly by
+the bound-constrained optimizer, not 45 active linear constraints. Two weaker
+spots: the thin triangles at $x\approx0.2$ ($0.00874$ against $0.00920$) and the
+square--pentagon chord ($0.33144$ against $0.33308$), as in the support run.
+\item The lower side is 2.6 ($x=0.2$) to 90 ($x=0.9$) times closer to the
+stadiums than the hull run,
+but the support run remains closer for $x\le0.7$ ($10^{-4}$--$7\cdot10^{-4}$
+against $1.3$--$1.9\cdot10^{-3}$); the roof run is closer at $x=0.8$, $0.9$.
+\item Near the disk two images lie below the (interpolated) stadium curve, at
+$x=0.9786$ ($-9.6\cdot10^{-5}$, about the error of the interpolation there,
+\cref{sec:apt-support}: not conclusive) and $x=0.9589$ ($-2.4\cdot10^{-4}$);
+both lie above the exact ellipses ($+1.4\cdot10^{-3}$, $+5.7\cdot10^{-4}$), as in
+the support run.
+\item Cost: the optimizer's own work is 6\% of the wall time (support run:
+47\%), since there are no linear constraints.
+\end{itemize}
+Of the parametrizations tried for this diagram, roof and floor is the best
+compromise for both sides at once; support values ($N=48$) remain the most
+accurate on the lower side for $x\le0.7$, hulls of points on the upper side.
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=\textwidth]{figures/apt_roof24_compare.jpg}
+\caption{Roof and floor, $N=24$, 177 samples: lower and upper sides with the
+shapes at their images, the convex hulls of the images of this run (red) and
+of the support run ($N=48$, grey), stadiums and isosceles
+triangles.}\label{fig:apt-roof}
+\end{figure}
+
 %======================================================================
 \section{Plan: user-supplied, possibly expensive functionals}\label{sec:plan-pde}
 \emph{Status: the interface (\texttt{UserFunction}, \texttt{diagnose},
