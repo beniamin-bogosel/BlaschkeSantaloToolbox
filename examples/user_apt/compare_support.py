@@ -122,6 +122,8 @@ def main():
     import matplotlib.pyplot as plt
     Ys, Xs, meta = data[args.support]
     vertices = cp.edges if "edge" in meta["problem"] else cp.support   # run_support.py --param
+    if "roof" in meta["problem"]:
+        vertices = lambda x: (cp.roof_floor((len(x) - 1) // 2).vertices(x), None)  # noqa: E731
     Yh = data[args.hulls[0]][0]
     fig, axs = plt.subplots(1, 2, figsize=(13, 6))
     for ax, (xl, yl, which) in zip(axs, [((0.15, 1.0), (0.1, 1.0), "lower"),

@@ -1,9 +1,13 @@
-"""The (A, P, T) diagram of convex polygons with N fixed normals, in one of
-two parametrizations (--param); torsion by the FEM solver.
+"""The (A, P, T) diagram of convex polygons in one of three parametrizations
+(--param); torsion by the FEM solver.
 
   support (default; Bogosel, arXiv 2203.06981): p in [0, 1]^N, vertices
       A_i = p_i r_i + q_i t_i, convexity p_{i+1} + p_{i-1} - 2 cos(2 pi/N) p_i >= 0
       as N linear constraints (problem.lincon).
+  roof: bscvt.shapes.RoofFloor(N), a concave roof over a convex floor on a
+      grid of N + 1 abscissae, 2N + 2 vertices, n = 2N + 1 parameters with
+      bounds only (every point of the box is a convex polygon); Jacobian exact
+      at the merged end vertices (convex_param.apt_roof).
   edges: the polygon with normals r_i described by its edge lengths l_i >= 0
       (perimeter 1; closure and scale eliminated, z = N - 3 free lengths in
       [0, 1/2], 3 linear constraints); Jacobian exact at corners
@@ -13,7 +17,7 @@ The two families differ (the support polygon's vertices are the edge
 midpoints of the polygon with support values p_i) and coincide for triangles
 and as N grows. Same starting shapes for both: hulls of 12 random points.
 
-    python examples/user_apt/run_support.py [--param support|edges --N 48 --M0 20
+    python examples/user_apt/run_support.py [--param support|edges|roof --N 48 --M0 20
         --nref 0 --n_jobs 4]
 
 Coordinates x = 4 pi A/P^2, y = 8 pi T/A^2. Reference curves from the cached
@@ -43,12 +47,18 @@ PARAMS = {   # param: (F, vertices, polygon -> parameters)
     "support": (cp.apt_support, lambda x: cp.support(x)[0],
                 lambda P, N: (lambda x: 0.9 * x / x.max())(cp.support_of_polygon(P, N))),
     "edges": (cp.apt_edges, lambda x: cp.edges(x)[0], cp.edges_of_polygon),
+    "roof": (cp.apt_roof, lambda x: cp.roof_floor((len(x) - 1) // 2).vertices(x),
+             lambda P, N: cp.roof_floor(N).from_polygon(P)),
 }
 
 
 def make_problem(N, n_jobs, solver="fem", param="support"):
     name = f"(4 pi A/P^2, 8 pi T/A^2), {param} N={N}, {solver}"
     F = functools.partial(PARAMS[param][0], solver=solver)
+    if param == "roof":                     # bounds only (bscvt.shapes.RoofFloor)
+        lb, ub = cp.roof_floor(N).bounds()
+        return bscvt.UserFunction(F, n=2 * N + 1, lb=lb, ub=ub, box=(-0.1, 1.1, -0.1, 1.1),
+                                  n_jobs=n_jobs, name=name)
     if param == "support":
         C = cp.convexity_matrix(N)
         return bscvt.UserFunction(F, n=N, lb=0.0, ub=1.0, box=(-0.1, 1.1, -0.1, 1.1),
@@ -157,8 +167,11 @@ def main():
                 print(f"  failure x{c}: {m}")
     Fz = Feasible(p)
     for k, st in enumerate(res.stages):
-        A, b = p.lincon
-        v = np.maximum(st["X"] @ A.T - b, 0).max()
+        lb, ub = p.bounds()
+        v = max(np.maximum(lb - st["X"], 0).max(), np.maximum(st["X"] - ub, 0).max())
+        if p.lincon is not None:
+            A, b = p.lincon
+            v = max(v, np.maximum(st["X"] @ A.T - b, 0).max())
         print(f"stage {k}: M = {len(st['X'])}, max constraint violation {v:.1e}, "
               f"all feasible: {bool(Fz.contains(st['X'], tol=1e-9).all())}")
     Y = res.Y

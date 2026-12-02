@@ -277,3 +277,73 @@ def merge_groups(V, tol):
     if len(groups) > 1 and np.linalg.norm(V[groups[-1][0]] - V[groups[0][0]]) <= tol:
         groups[0] = groups.pop() + groups[0]
     return groups
+
+
+# --- roof and floor (bscvt.shapes.RoofFloor): bounds only -------------------
+
+_ROOF = {}
+
+
+def roof_floor(N):
+    """bscvt.shapes.RoofFloor(N), cached per process."""
+    if N not in _ROOF:
+        from bscvt.shapes import RoofFloor
+        _ROOF[N] = RoofFloor(N)
+    return _ROOF[N]
+
+
+def apt_roof(z, solver="fem", merge=1e-6):
+    """(4 pi A/P^2, 8 pi T/A^2) and its Jacobian (2, n) for the roof-and-floor
+    parametrization z (n = 2N + 1; every point of the box is a convex polygon).
+
+    A and P are exact and smooth in z (bscvt.geometry, RoofFloor.perimeter);
+    T and its vertex gradient come from the solver on the polygon with merged
+    vertices (closer than merge * diameter: the two vertices at x = 0 or 1
+    when a vertical side has length 0). The gradient of a merged vertex is
+    split along the normals of its two adjacent edges, G = a n_in + b n_out:
+    the first copy (end of the incoming edge) gets a n_in, the last copy
+    (start of the outgoing edge) b n_out -- the shape derivative of T is
+    carried by the edges, and the zero-length edge between the copies carries
+    nothing. (The equal split of fem_torsion is wrong when one copy moves and
+    the other does not, e.g. when a vertical side opens.)"""
+    from bscvt import geometry
+    import fem_torsion
+    import lightning_torsion
+    z = np.asarray(z, float)
+    s = roof_floor((len(z) - 1) // 2)
+    V = s.vertices(z)
+    A, gA = geometry.area(V[None])
+    A, gA = A[0], gA[0]
+    P, dP = s.perimeter(z[None])
+    P, dP = P[0], dP[0]
+    diam = np.ptp(V, 0).max()
+    if not A > 1e-6 * diam**2:
+        raise ValueError("degenerate (flat) polygon")
+    groups = merge_groups(V, merge * diam)
+    Vm = np.array([V[g[0]] for g in groups])
+    if solver == "fem":
+        T, gTm, _ = fem_torsion.torsion(Vm)
+    elif solver == "lightning":
+        T, gTm, err = lightning_torsion.torsion(Vm, tol=lightning_torsion.TOL)
+        if not err <= 1e-4:
+            raise RuntimeError(f"lightning: error estimate {err:.1e}")
+    else:
+        raise ValueError(solver)
+    gT = np.zeros_like(V)
+    k = len(groups)
+    for a, g in enumerate(groups):
+        if len(g) == 1:
+            gT[g[0]] += gTm[a]
+            continue
+        din, dout = Vm[a] - Vm[a - 1], Vm[(a + 1) % k] - Vm[a]
+        nin = np.array([din[1], -din[0]]) / np.linalg.norm(din)      # outward (ccw)
+        nout = np.array([dout[1], -dout[0]]) / np.linalg.norm(dout)
+        al, be = np.linalg.solve(np.c_[nin, nout], gTm[a])
+        gT[g[0]] += al * nin
+        gT[g[-1]] += be * nout
+    dA = s.chain(gA[None])[0]
+    dT = s.chain(gT[None])[0]
+    y = np.array([4 * np.pi * A / P**2, 8 * np.pi * T / A**2])
+    J = np.vstack([4 * np.pi * (dA / P**2 - 2 * A / P**3 * dP),
+                   8 * np.pi * (dT / A**2 - 2 * T / A**3 * dA)])
+    return y, J
