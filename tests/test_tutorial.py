@@ -54,10 +54,11 @@ def test_polygons_values_jacobian_constraints(N):
     assert np.isclose(polygons.F_and_jac(np.ones((1, N)))[0][0, 0], np.pi / (N * np.tan(np.pi / N)))
 
 
-def test_example4_values_jacobian():
+def test_example4_values_jacobian(monkeypatch):
     """Example 4 (bscvt.shapes.RoofFloor, F from bscvt.geometry): values
     agree with apw on random box points, the Jacobian with finite differences
     (interior and at the bounds), and a square gives the square's image."""
+    monkeypatch.setitem(sys.modules, "matplotlib", None)   # plotting is optional
     from ex4_graphs import RoofFloorAPW
     p = RoofFloorAPW(12)
     lb, ub = p.bounds()

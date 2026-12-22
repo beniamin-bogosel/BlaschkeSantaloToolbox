@@ -8,23 +8,23 @@ F = (4 pi A/P^2, A^2/(2 pi W)) as in example 3, from bscvt.geometry.
     python examples/tutorial/ex4_graphs.py [N]
 """
 import os
+import sys
 
 for _v in ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS"):
     os.environ.setdefault(_v, "1")          # one BLAS thread (set before numpy is imported)
 
-import sys
+if __name__ == "__main__":
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import polygons                                 # reference points only
 
-import matplotlib
-matplotlib.use("Agg")
-import matplotlib.pyplot as plt
 import numpy as np
 
 import bscvt
 from bscvt import geometry
 from bscvt.shapes import RoofFloor
-
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import polygons                                     # noqa: E402  (reference points only)
 
 
 class RoofFloorAPW(bscvt.Problem):

@@ -58,6 +58,20 @@ def test_duplicate_points():
     assert np.all(np.isfinite(v["centroid"]))
 
 
+@pytest.mark.parametrize("sites", [[[0.5, 0.0]], [[0.0, 0.0], [0.5, 0.5]]])
+def test_qhull_nearly_coincident_sites(sites):
+    # Qhull can omit the last site or an interior one in sorted order.
+    # Either way its empty cell must not change the preceding polygon.
+    box = (-1.0, 1.0, -1.0, 1.0)
+    ref = clipped_voronoi(sites, box, backend="qhull")
+    x, y = sites[-1]
+    v = clipped_voronoi(sites + [[np.nextafter(x, 1.0), y]], box, backend="qhull")
+    assert v["area"].sum() == pytest.approx(4.0, abs=1e-12)
+    assert v["G"] == pytest.approx(ref["G"], abs=1e-12)
+    assert v["grad"][-2:].sum(0) == pytest.approx(ref["grad"][-1], abs=1e-12)
+    assert np.all(np.isfinite(v["centroid"]))
+
+
 def test_cells_are_returned():
     Y = random_points(15, seed=6)
     v = clipped_voronoi(Y, BOX, return_cells=True)

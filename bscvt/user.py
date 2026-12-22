@@ -48,6 +48,8 @@ import warnings
 from collections import OrderedDict
 from concurrent.futures import ProcessPoolExecutor
 from concurrent.futures.process import BrokenProcessPool
+from multiprocessing.reduction import ForkingPickler
+from pickle import PicklingError
 
 import numpy as np
 
@@ -194,6 +196,9 @@ class UserFunction(Problem):
             return [_call(self.f, x, self.jac, self.n, *sm) for x in Xs]
         try:
             if self._pool is None:
+                # Check once before starting workers. Cancelling queued tasks
+                # while the feeder thread fails to pickle f can hang shutdown.
+                ForkingPickler.dumps(self.f)
                 self._pool = ProcessPoolExecutor(
                     max_workers=self.n_jobs, mp_context=mp.get_context(self.mp_context))
             k = max(1, int(np.ceil(len(Xs) / (4 * self.n_jobs))))
@@ -204,7 +209,7 @@ class UserFunction(Problem):
             for fu in futures:
                 out.extend(fu.result())
             return out
-        except (BrokenProcessPool, OSError, AttributeError, TypeError) as e:
+        except (BrokenProcessPool, OSError, AttributeError, TypeError, PicklingError) as e:
             # e.g. f not importable by the workers (defined interactively, a
             # lambda or a closure), or processes not allowed: go serial
             warnings.warn(f"parallel evaluation failed ({type(e).__name__}: {e}); "

@@ -76,7 +76,11 @@ def test_run_with_failing_user_function():
     assert len(res.stages) == 2
 
 
-def test_unpicklable_function_falls_back_to_serial():
+def test_unpicklable_function_falls_back_to_serial(monkeypatch):
+    def unexpected_pool(*args, **kwargs):
+        pytest.fail("an unpicklable function must fall back before starting the pool")
+
+    monkeypatch.setattr(bscvt.user, "ProcessPoolExecutor", unexpected_pool)
     p = bscvt.UserFunction(lambda x: f_sum_prod(x), n=3, n_jobs=2, serial_below=1)
     X = np.random.default_rng(4).uniform(0.2, 0.9, (10, 3))
     with pytest.warns(RuntimeWarning, match="falling back"):

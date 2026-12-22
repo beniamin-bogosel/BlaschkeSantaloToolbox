@@ -76,16 +76,20 @@ def _incident(P, simplices, nkeep):
 
 def _integrate(U, Vabs, owner, Mu):
     """Integrals over the convex polygons given by unordered vertices Vabs
-    with owner ids (every owner in 0..Mu-1 must appear)."""
+    with owner ids. Sites omitted by Qhull have empty cells."""
     V = Vabs - U[owner]
     ang = np.arctan2(V[:, 1], V[:, 0])
     order = np.lexsort((ang, owner))
     V = V[order]
     cell = owner[order]
     lens = np.bincount(cell, minlength=Mu)
-    start = np.concatenate(([0], np.cumsum(lens)[:-1]))
-    nxt = np.arange(len(V)) + 1
-    nxt[start + lens - 1] = start
+    end = np.cumsum(lens)
+    start = end - lens
+    nxt = np.arange(1, len(V) + 1)
+    # Qhull can omit nearly coincident sites. Closing an empty cell would
+    # overwrite the previous polygon's closing edge.
+    nonempty = lens > 0
+    nxt[end[nonempty] - 1] = start[nonempty]
     W = V[nxt]
     vx, vy, wx, wy = V[:, 0], V[:, 1], W[:, 0], W[:, 1]
     c = vx * wy - wx * vy
